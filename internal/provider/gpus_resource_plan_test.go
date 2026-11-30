@@ -29,8 +29,6 @@ const (
 	gpuPlanTestSeriesCode   = "nvidia-rtx_a6000-series"
 	gpuPlanTestSkuCode      = "gpu_1x_a6000"
 	gpuPlanTestImageName    = "ubuntu-22.04"
-	// The API returns a longer image name than the configuration, so the fixture
-	// proves that Read keeps the configured value.
 	gpuPlanTestAPIImageName = "Ubuntu 22.04 LTS (x86_64)"
 	gpuPlanTestSshKeyID     = "key-1"
 	gpuPlanTestTimestamp    = "2026-01-02T15:04:05Z"
