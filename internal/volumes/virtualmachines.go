@@ -78,7 +78,7 @@ func RemoveVolumeFromVirtualMachine(gpcnClient *client.GpcnClient, ctx context.C
 		if err != nil {
 			return nil, err
 		}
-		if volume.Data.VirtualMachineId == "" || volume.Data.VirtualMachineId != virtualMachineId {
+		if volume.Data.VirtualMachineId != virtualMachineId {
 			return nil, nil
 		}
 
