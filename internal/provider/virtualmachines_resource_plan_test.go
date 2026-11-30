@@ -199,6 +199,7 @@ func vmPlanTestNetworkInterfacesBody(birthSubnetID string) map[string]any {
 			"vpcName":          "prod",
 			"l2SegmentId":      nil,
 			"l2SegmentName":    nil,
+			"operationState":   "attached",
 		}},
 	}
 }
@@ -912,6 +913,7 @@ func vmSegmentPlanTestNetworkInterfacesBody(birthSubnetID string, attached []vmS
 		"vpcName":          "prod",
 		"l2SegmentId":      nil,
 		"l2SegmentName":    nil,
+		"operationState":   "attached",
 	})
 	for index, nic := range attached {
 		rows = append(rows, map[string]any{
@@ -934,6 +936,7 @@ func vmSegmentPlanTestNetworkInterfacesBody(birthSubnetID string, attached []vmS
 			"vpcName":          nil,
 			"l2SegmentId":      nic.segmentID,
 			"l2SegmentName":    "name of " + nic.segmentID,
+			"operationState":   "attached",
 		})
 	}
 	return map[string]any{"success": true, "message": "ok", "data": rows}
