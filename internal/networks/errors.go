@@ -32,6 +32,8 @@ const (
 	ErrDetailUnableToGetNetworkWithID     = "Unable to get GPCN Network with ID '%s'"
 	ErrDetailUnableToUpdateNetworkWithID  = "Unable to update GPCN Network with ID '%s'"
 	ErrDetailUnableToDeleteNetworkWithID  = "Unable to delete GPCN Network with ID '%s'"
+	ErrDetailSegmentInterfaceFailed       = "the interface %s of virtual machine %s on L2 segment %s failed to attach (%s). Detach it, then apply again"
+	ErrPhraseNoReasonGiven                = "no reason given"
 
 	ErrDetailNetworkCreateRetired = "GPCN™ has moved to VPC networking. Create a gpcn_vpc and a gpcn_vpc_subnet for routed networking, or a gpcn_l2_segment for a layer-2 network. Existing networks are removed from state once the API no longer serves them."
 )

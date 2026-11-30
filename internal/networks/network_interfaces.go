@@ -55,7 +55,17 @@ type ReadVirtualMachineNetworkDataResponse struct {
 	VpcName          *string `json:"vpcName"`
 	L2SegmentID      *string `json:"l2SegmentId"`
 	L2SegmentName    *string `json:"l2SegmentName"`
+	OperationState   string  `json:"operationState"`
+	OperationError   string  `json:"operationError"`
 }
+
+// The attach of an interface sets these interface operation states.
+const (
+	NicOperationAttached = "attached"
+	NicOperationFailed   = "failed"
+)
+
+// The interface operation fields are not in the schema. The attach checks read them.
 type ReadVirtualMachineNetworkDataResponseTF struct {
 	ID               types.String `tfsdk:"id"`
 	NetworkInterface types.Int64  `tfsdk:"network_interface"`
@@ -76,6 +86,8 @@ type ReadVirtualMachineNetworkDataResponseTF struct {
 	VpcName          types.String `tfsdk:"vpc_name"`
 	L2SegmentID      types.String `tfsdk:"l2_segment_id"`
 	L2SegmentName    types.String `tfsdk:"l2_segment_name"`
+	OperationState   string       `tfsdk:"-"`
+	OperationError   string       `tfsdk:"-"`
 }
 
 func (o ReadVirtualMachineNetworkDataResponseTF) AttrTypes() map[string]attr.Type {
@@ -201,6 +213,8 @@ func GetNetworkInterfaces(gpcnClient *client.GpcnClient, ctx context.Context, vi
 			VpcName:          nullableString(inter.VpcName),
 			L2SegmentID:      nullableString(inter.L2SegmentID),
 			L2SegmentName:    nullableString(inter.L2SegmentName),
+			OperationState:   inter.OperationState,
+			OperationError:   inter.OperationError,
 		})
 	}
 
@@ -234,10 +248,16 @@ func AddL2SegmentInterface(gpcnClient *client.GpcnClient, ctx context.Context, v
 		if err != nil {
 			return nil, err
 		}
-		if slices.ContainsFunc(interfaces, func(inter ReadVirtualMachineNetworkDataResponseTF) bool {
-			return inter.L2SegmentID.ValueString() == l2SegmentId
-		}) {
-			return nil, nil
+		for _, inter := range interfaces {
+			if inter.L2SegmentID.ValueString() != l2SegmentId {
+				continue
+			}
+			if err := SegmentInterfaceFailure(inter, virtualMachineId); err != nil {
+				return nil, err
+			}
+			if inter.OperationState == NicOperationAttached {
+				return nil, nil
+			}
 		}
 
 		request, err := http.NewRequestWithContext(ctx, "POST", VIRTUAL_MACHINES_BASE_URL_V1+virtualMachineId+"/network-interfaces", bytes.NewBuffer(jsonAttachNetworkInterfaceRequestBody))
@@ -274,6 +294,19 @@ func AddL2SegmentInterface(gpcnClient *client.GpcnClient, ctx context.Context, v
 
 	tflog.Info(ctx, LogSuccessfullyAttachedNetworkInterface)
 	return nil
+}
+
+// SegmentInterfaceFailure returns an error for an interface whose attach failed.
+// GPCN keeps a failed interface listed until a detach removes it.
+func SegmentInterfaceFailure(inter ReadVirtualMachineNetworkDataResponseTF, virtualMachineId string) error {
+	if inter.OperationState != NicOperationFailed {
+		return nil
+	}
+	reason := inter.OperationError
+	if reason == "" {
+		reason = ErrPhraseNoReasonGiven
+	}
+	return fmt.Errorf(ErrDetailSegmentInterfaceFailed, inter.ID.ValueString(), virtualMachineId, inter.L2SegmentID.ValueString(), reason)
 }
 
 // Remove a network interface from the virtual machine

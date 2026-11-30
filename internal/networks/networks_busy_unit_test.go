@@ -83,23 +83,37 @@ func acceptOwnJob(w http.ResponseWriter, _ *http.Request) {
 
 var interfacesPath = VIRTUAL_MACHINES_BASE_URL_V1 + "vm-1/network-interfaces"
 
-// interfacesOnSegments answers each interface read with the next segment of
-// the list. An empty segment lists no interface.
-func interfacesOnSegments(segments ...string) http.HandlerFunc {
+// segmentRow is the interface on the segment under test that one read lists.
+// A zero row lists no such interface.
+type segmentRow struct {
+	segment, state, reason string
+}
+
+var noSegment = segmentRow{}
+
+func attachedTo(segment string) segmentRow { return segmentRow{segment: segment, state: "attached"} }
+
+// interfacesOnSegments answers each interface read with the next row of the
+// list. Every read also lists the attached primary interface and an attached
+// interface on another segment, so a skip on either of them fails a test.
+func interfacesOnSegments(rows ...segmentRow) http.HandlerFunc {
 	reads := 0
 	return func(w http.ResponseWriter, _ *http.Request) {
-		segment := segments[min(reads, len(segments)-1)]
+		row := rows[min(reads, len(rows)-1)]
 		reads++
-		data := []map[string]any{}
-		if segment != "" {
-			data = append(data, map[string]any{"id": "nic-2", "networkInterface": 1, "world": NicWorldL2, "l2SegmentId": segment, "operationState": "attaching"})
+		data := []map[string]any{
+			{"id": "nic-1", "networkInterface": 0, "isPrimary": 1, "world": NicWorldVpc, "vpcId": "vpc-1", "operationState": "attached"},
+			{"id": "nic-9", "networkInterface": 2, "world": NicWorldL2, "l2SegmentId": "seg-9", "operationState": "attached"},
+		}
+		if row.segment != "" {
+			data = append(data, map[string]any{"id": "nic-2", "networkInterface": 1, "world": NicWorldL2, "l2SegmentId": row.segment, "operationState": row.state, "operationError": row.reason})
 		}
 		testutil.WriteJSONResponse(w, map[string]any{"success": true, "data": data})
 	}
 }
 
 func TestAddL2SegmentInterfaceWaitsOutBusyHolder(t *testing.T) {
-	gpcnClient, recorded := setupBusyOnce(t, http.MethodPost, interfacesPath, acceptOwnJob, interfacesOnSegments(""))
+	gpcnClient, recorded := setupBusyOnce(t, http.MethodPost, interfacesPath, acceptOwnJob, interfacesOnSegments(noSegment))
 
 	if err := AddL2SegmentInterface(gpcnClient, context.Background(), "vm-1", "seg-1"); err != nil {
 		t.Fatalf("AddL2SegmentInterface = %v, want nil", err)
@@ -109,7 +123,7 @@ func TestAddL2SegmentInterfaceWaitsOutBusyHolder(t *testing.T) {
 }
 
 func TestAddL2SegmentInterfaceLeavesASegmentTheHolderAttached(t *testing.T) {
-	gpcnClient, recorded := setupBusyOnce(t, http.MethodPost, interfacesPath, acceptOwnJob, interfacesOnSegments("", "seg-1"))
+	gpcnClient, recorded := setupBusyOnce(t, http.MethodPost, interfacesPath, acceptOwnJob, interfacesOnSegments(noSegment, attachedTo("seg-1")))
 
 	if err := AddL2SegmentInterface(gpcnClient, context.Background(), "vm-1", "seg-1"); err != nil {
 		t.Fatalf("AddL2SegmentInterface = %v, want nil", err)
@@ -119,6 +133,58 @@ func TestAddL2SegmentInterfaceLeavesASegmentTheHolderAttached(t *testing.T) {
 	read := "GET " + interfacesPath
 	if want := []string{read, "send", "poll holder-job", read}; !slices.Equal(recorded.events, want) {
 		t.Errorf("events = %q, want %q", recorded.events, want)
+	}
+}
+
+func TestAddL2SegmentInterfaceReportsAFailedInterface(t *testing.T) {
+	failed := segmentRow{segment: "seg-1", state: "failed", reason: "port binding refused"}
+	gpcnClient, recorded := setupBusyOnce(t, http.MethodPost, interfacesPath, acceptOwnJob, interfacesOnSegments(noSegment, failed))
+
+	err := AddL2SegmentInterface(gpcnClient, context.Background(), "vm-1", "seg-1")
+	want := "the interface nic-2 of virtual machine vm-1 on L2 segment seg-1 failed to attach (port binding refused). Detach it, then apply again"
+	if err == nil || err.Error() != want {
+		t.Fatalf("AddL2SegmentInterface = %v, want %q", err, want)
+	}
+	recorded.mu.Lock()
+	defer recorded.mu.Unlock()
+	read := "GET " + interfacesPath
+	if want := []string{read, "send", "poll holder-job", read}; !slices.Equal(recorded.events, want) {
+		t.Errorf("events = %q, want %q", recorded.events, want)
+	}
+}
+
+func TestAddL2SegmentInterfaceSendsWhileTheSegmentIsAttaching(t *testing.T) {
+	var mu sync.Mutex
+	var events []string
+	listInterfaces := interfacesOnSegments(segmentRow{segment: "seg-1", state: "attaching"})
+	_, gpcnClient := testutil.SetupMockServerWithRealTransport(testutil.MockServerConfig{
+		T: t,
+		Handler: func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == interfacesPath:
+				events = append(events, "read")
+				listInterfaces(w, r)
+			case r.Method == http.MethodPost && r.URL.Path == interfacesPath:
+				events = append(events, "send")
+				acceptOwnJob(w, r)
+			case r.Method == http.MethodPost && r.URL.Path == client.JOBS_BASE_URL_V1:
+				events = append(events, "poll")
+				testutil.HandleJobResponse(w, "own-job", "", true)
+			default:
+				testutil.LogUnexpectedRequest(t, w, r)
+			}
+		},
+	})
+
+	if err := AddL2SegmentInterface(gpcnClient, context.Background(), "vm-1", "seg-1"); err != nil {
+		t.Fatalf("AddL2SegmentInterface = %v, want nil", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"read", "send", "poll"}; !slices.Equal(events, want) {
+		t.Errorf("events = %q, want %q", events, want)
 	}
 }
 
@@ -132,7 +198,7 @@ func TestAddL2SegmentInterfaceSkipsItsOwnAcceptedAttach(t *testing.T) {
 	var mu sync.Mutex
 	var events []string
 	posts := 0
-	listInterfaces := interfacesOnSegments("", "seg-1")
+	listInterfaces := interfacesOnSegments(noSegment, attachedTo("seg-1"))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()

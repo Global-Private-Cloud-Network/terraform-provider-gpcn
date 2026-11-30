@@ -83,10 +83,24 @@ func UpdateL2SegmentsIfChanged(gpcnClient *client.GpcnClient, ctx context.Contex
 	}
 
 	for _, segmentId := range added {
-		if slices.ContainsFunc(networkInterfaces, func(inter networks.ReadVirtualMachineNetworkDataResponseTF) bool {
-			return inter.World.ValueString() == networks.NicWorldL2 &&
-				inter.L2SegmentID.ValueString() == segmentId
-		}) {
+		attached := false
+		for _, inter := range networkInterfaces {
+			if inter.World.ValueString() != networks.NicWorldL2 || inter.L2SegmentID.ValueString() != segmentId {
+				continue
+			}
+			if err := networks.SegmentInterfaceFailure(inter, vmID); err != nil {
+				diags.AddError(
+					ErrSummaryErrorUpdatingNetworkInterfaces,
+					err.Error(),
+				)
+				return diags
+			}
+			if inter.OperationState == networks.NicOperationAttached {
+				attached = true
+				break
+			}
+		}
+		if attached {
 			continue
 		}
 		if err := networks.AddL2SegmentInterface(gpcnClient, ctx, vmID, segmentId); err != nil {

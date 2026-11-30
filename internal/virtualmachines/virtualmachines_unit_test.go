@@ -1337,6 +1337,7 @@ func l2SegmentNics(segmentIds ...string) []networks.ReadVirtualMachineNetworkDat
 			IsPrimary:        types.BoolValue(false),
 			World:            types.StringValue(networks.NicWorldL2),
 			L2SegmentID:      types.StringValue(segmentId),
+			OperationState:   networks.NicOperationAttached,
 		})
 	}
 	return nics
@@ -1409,6 +1410,34 @@ func TestUpdateL2SegmentsIfChangedAttachesASegmentTheMachineLacks(t *testing.T) 
 	}
 	if !slices.Equal(*attached, []string{"segment-b"}) {
 		t.Errorf("Expected exactly one attach of 'segment-b', got %v", *attached)
+	}
+}
+
+func TestUpdateL2SegmentsIfChangedReportsAFailedInterface(t *testing.T) {
+	const vmID = "vm-failed-segment-123"
+
+	server, gpcnClient, attached := segmentUpdateMockServer(t, vmID)
+	defer server.Close()
+
+	state := segmentModelWithIds("segment-a")
+	plan := segmentModelWithIds("segment-a", "segment-b")
+	nics := l2SegmentNics("segment-a", "segment-b")
+	nics[2].OperationState = networks.NicOperationFailed
+	nics[2].OperationError = "port binding refused"
+
+	diags := UpdateL2SegmentsIfChanged(gpcnClient, context.Background(), vmID, state, plan, nics)
+	if diags.ErrorsCount() != 1 {
+		t.Fatalf("Expected one error diagnostic, got %v", diags)
+	}
+	if got := diags.Errors()[0].Summary(); got != ErrSummaryErrorUpdatingNetworkInterfaces {
+		t.Errorf("Expected the summary '%s', got '%s'", ErrSummaryErrorUpdatingNetworkInterfaces, got)
+	}
+	want := "the interface nic-segment-b of virtual machine vm-failed-segment-123 on L2 segment segment-b failed to attach (port binding refused). Detach it, then apply again"
+	if got := diags.Errors()[0].Detail(); got != want {
+		t.Errorf("Expected the detail '%s', got '%s'", want, got)
+	}
+	if len(*attached) != 0 {
+		t.Errorf("Expected no attach call, got %v", *attached)
 	}
 }
 
