@@ -39,6 +39,7 @@ const (
 	// AddL2SegmentInterface messages
 	LogStartingAddL2SegmentInterfaceWithIDs = "Starting AddL2SegmentInterface for Virtual Machine ID %s with L2 segment ID %s"
 	LogSuccessfullyAttachedNetworkInterface = "Successfully attached network interface"
+	LogSegmentAlreadyAttachedSkippingAttach = "L2 segment %s is already attached to Virtual Machine ID %s, skipping the attach"
 
 	// RemoveNetworkInterface messages
 	LogStartingRemoveNetworkInterfaceWithIDs = "Starting RemoveNetworkInterface for Virtual Machine ID %s with network interface ID %s"

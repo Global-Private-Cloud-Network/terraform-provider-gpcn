@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 
 	"terraform-provider-gpcn/internal/client"
+
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 // Attach a volume to the virtual machine
@@ -41,6 +44,7 @@ func AddVolumeToVirtualMachine(gpcnClient *client.GpcnClient, ctx context.Contex
 		return err
 	}
 	if response == nil {
+		tflog.Info(ctx, fmt.Sprintf(LogVolumeAlreadyAttachedSkippingAttach, volumeId, virtualMachineId))
 		return nil
 	}
 	defer response.Body.Close()

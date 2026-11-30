@@ -229,6 +229,8 @@ func UpdateVolume(gpcnClient *client.GpcnClient, ctx context.Context, volumeId s
 		}
 
 		tflog.Info(ctx, LogLongPollingCompletedUpdateVolume)
+	} else {
+		tflog.Info(ctx, fmt.Sprintf(LogVolumeAlreadyHasTheSizeSkippingResize, volumeId))
 	}
 
 	// Perform a GET call to retrieve actual information about the Volume

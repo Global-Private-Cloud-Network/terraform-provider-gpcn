@@ -270,6 +270,7 @@ func AddL2SegmentInterface(gpcnClient *client.GpcnClient, ctx context.Context, v
 		return err
 	}
 	if response == nil {
+		tflog.Info(ctx, fmt.Sprintf(LogSegmentAlreadyAttachedSkippingAttach, l2SegmentId, virtualMachineId))
 		return nil
 	}
 	defer response.Body.Close()
