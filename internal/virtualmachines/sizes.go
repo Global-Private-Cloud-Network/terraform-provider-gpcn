@@ -7,11 +7,19 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"terraform-provider-gpcn/internal/client"
 
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
+
+// carriesSize reports whether the machine has the SKU and no resize runs. A resize
+// writes the new SKU early and writes the old one back when it fails.
+func carriesSize(live *ReadVirtualMachinesResponse, skuId string) bool {
+	return live.Data.Configuration.SkuId == skuId &&
+		!strings.EqualFold(live.Data.Status, VMStatusResizing.String())
+}
 
 // UpdateVirtualMachineSize resizes the VM to the given SKU ID.
 func UpdateVirtualMachineSize(gpcnClient *client.GpcnClient, ctx context.Context, virtualMachineId string, skuId string) error {
@@ -31,7 +39,7 @@ func UpdateVirtualMachineSize(gpcnClient *client.GpcnClient, ctx context.Context
 		if err != nil {
 			return nil, err
 		}
-		if live.Data.Configuration.SkuId == skuId {
+		if carriesSize(live, skuId) {
 			return nil, nil
 		}
 
