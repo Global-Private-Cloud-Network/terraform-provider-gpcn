@@ -2,7 +2,7 @@
 
 ENHANCEMENTS:
 
-- **Virtual Machine, GPU, Volume, Volume Attachment, L2 Segment, Subnet, Security Group, Elastic IP**: an update, a destroy, or an attach, stop or start that a create sends, waits up to `polling_timeout` for another job that holds the resource and then sends the request again, unless that job already did the same work. Each request has its own wait, so a destroy that sends several requests can wait for several jobs. Before, the request failed and had to be run again.
+- **Virtual Machine, GPU, Volume, Volume Attachment, L2 Segment, Subnet, Security Group, Elastic IP**: an update, a destroy, or an attach, stop or start that a create sends, waits up to `polling_timeout` for another job that holds the resource and then sends the request again. A segment attach, a volume attach or detach, a VM resize and a volume resize first read the resource and send nothing when the work is already done. Each request has its own wait, so a destroy that sends several requests can wait for several jobs. Before, the request failed and had to be run again.
 
 BUG FIXES:
 
