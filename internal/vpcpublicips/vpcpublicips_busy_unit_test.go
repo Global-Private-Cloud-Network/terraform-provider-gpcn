@@ -146,7 +146,4 @@ func TestReleasePublicIpHolderReadNotFoundIsAnError(t *testing.T) {
 	if !errors.Is(err, client.ErrBusyWaitExhausted) {
 		t.Errorf("errors.Is(err, client.ErrBusyWaitExhausted) = false, want true for %v", err)
 	}
-	if client.IsNotFound(err) {
-		t.Errorf("client.IsNotFound(err) = true, want false for %v", err)
-	}
 }

@@ -228,6 +228,7 @@ func TestAddL2SegmentInterfaceSkipsItsOwnAcceptedAttach(t *testing.T) {
 	cfg := client.DefaultConfig(server.URL, "test-key")
 	cfg.MaxRetries = 1
 	cfg.InitialRetryDelay = 0
+	cfg.PollingTimeout = 3 * time.Second
 	gpcnClient, err := client.NewGpcnClient(cfg)
 	if err != nil {
 		t.Fatalf("failed to create client: %v", err)
