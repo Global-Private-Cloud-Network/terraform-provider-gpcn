@@ -915,7 +915,7 @@ func TestSetModelValuesNotPresentWarnsOnAnUnacceptedImageName(t *testing.T) {
 	if got, want := warnings[0].Summary(), "The GPU's image is not one image_name accepts"; got != want {
 		t.Errorf("Expected summary %q, got %q", want, got)
 	}
-	wantDetail := `GPU gpu-123 was created with image "Massed-Compute-Default", which image_name does not accept (it accepts ubuntu-22.04, ubuntu-24.04). The next plan replaces the GPU unless the configuration sets lifecycle { ignore_changes = [image_name] }.`
+	wantDetail := `GPU gpu-123 was created with image "Massed-Compute-Default", which image_name does not accept (it accepts ubuntu-22.04, ubuntu-24.04). A plan replaces the GPU unless the configuration sets lifecycle { ignore_changes = [image_name] }.`
 	if got := warnings[0].Detail(); got != wantDetail {
 		t.Errorf("Expected detail %q, got %q", wantDetail, got)
 	}

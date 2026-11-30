@@ -8,7 +8,7 @@ const (
 	ErrSummaryUnableToUpdateGPU       = "Unable to Update GPU"
 	ErrSummaryUnableToDeleteGPU       = "Unable to Delete GPU"
 	ErrSummaryUnableToFetchInventory  = "Unable to fetch GPU inventory"
-	ErrSummaryCannotImportImage       = "Cannot read the GPU's image"
+	ErrSummaryCannotReadImage         = "Cannot read the GPU's image"
 )
 
 // Error detail message templates
@@ -27,5 +27,5 @@ const (
 // Warning message constants
 const (
 	WarnSummaryImageNameNotAccepted = "The GPU's image is not one image_name accepts"
-	WarnDetailImageNameNotAccepted  = "GPU %s was created with image %q, which image_name does not accept (it accepts %s). The next plan replaces the GPU unless the configuration sets lifecycle { ignore_changes = [image_name] }."
+	WarnDetailImageNameNotAccepted  = "GPU %s was created with image %q, which image_name does not accept (it accepts %s). A plan replaces the GPU unless the configuration sets lifecycle { ignore_changes = [image_name] }."
 )

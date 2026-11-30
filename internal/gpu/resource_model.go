@@ -152,7 +152,7 @@ func importedImageName(response *readGPUResponse, model *ResourceModel) diag.Dia
 	var diags diag.Diagnostics
 	reported := response.Data.ImageName
 	if reported == "" {
-		diags.AddError(ErrSummaryCannotImportImage, fmt.Sprintf(ErrDetailImageNameNotReported, response.Data.ID))
+		diags.AddError(ErrSummaryCannotReadImage, fmt.Sprintf(ErrDetailImageNameNotReported, response.Data.ID))
 		return diags
 	}
 	imageName := strings.ToLower(reported)
