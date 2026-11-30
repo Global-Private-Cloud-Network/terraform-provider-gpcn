@@ -118,6 +118,8 @@ type gpuPlanTestMock struct {
 
 	// imageName is the image the read reports. Empty leaves the field out.
 	imageName string
+	// imageNameOnPut replaces imageName when the next update request is served.
+	imageNameOnPut string
 	// planSeries serves the series of the configuration in place of the sentinel.
 	planSeries bool
 
@@ -220,6 +222,10 @@ func startGPUPlanMockServer(t *testing.T) (*httptest.Server, *gpuPlanTestMock) {
 			if mock.movedOnPut != "" {
 				mock.group = mock.movedOnPut
 				mock.movedOnPut = ""
+			}
+			if mock.imageNameOnPut != "" {
+				mock.imageName = mock.imageNameOnPut
+				mock.imageNameOnPut = ""
 			}
 			mock.mu.Unlock()
 			testutil.WriteJSONResponse(w, map[string]any{"success": true})
@@ -1139,6 +1145,58 @@ func TestGPUResourcePlanImportAdoptsAnUnacceptedImageWithIgnoreChanges(t *testin
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
 				},
+			},
+		},
+	})
+}
+
+func TestGPUResourcePlanUpdateKeepsAPlannedUnacceptedImageName(t *testing.T) {
+	t.Parallel()
+	server, mock := startGPUPlanMockServer(t)
+	mock.planSeries = true
+	mock.imageName = "massed-compute-default"
+	mock.setName("gpu-plan-a")
+
+	ignoreImage := func(name string) string {
+		return strings.Replace(gpuPlanTestConfig(server.URL, gpuPlanTestSeriesFieldCode, name),
+			"  initial_auth = {", "  lifecycle {\n    ignore_changes = [image_name]\n  }\n  initial_auth = {", 1)
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config:             ignoreImage("gpu-plan-a"),
+				ResourceName:       gpcnGPUTest,
+				ImportState:        true,
+				ImportStateId:      gpuPlanTestID,
+				ImportStatePersist: true,
+			},
+			{
+				// The refresh before the plan reads no image name, so the plan keeps the
+				// stored one. Only the read after the rename reports an accepted name.
+				PreConfig: func() {
+					mock.mu.Lock()
+					defer mock.mu.Unlock()
+					mock.imageName = ""
+					mock.imageNameOnPut = gpuPlanTestImageName
+				},
+				Config: ignoreImage("gpu-plan-b"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(gpcnGPUTest, plancheck.ResourceActionUpdate),
+						plancheck.ExpectKnownValue(gpcnGPUTest, tfjsonpath.New("image_name"), knownvalue.StringExact("massed-compute-default")),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(gpcnGPUTest, "name", "gpu-plan-b"),
+					func(*terraform.State) error {
+						if got := mock.lastPutBody()["name"]; got != "gpu-plan-b" {
+							return fmt.Errorf("PUT name = %v, want gpu-plan-b", got)
+						}
+						return nil
+					},
+				),
 			},
 		},
 	})

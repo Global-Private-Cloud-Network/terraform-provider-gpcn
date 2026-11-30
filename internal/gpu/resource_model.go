@@ -131,13 +131,9 @@ func setModelValuesNotPresent(ctx context.Context, response *readGPUResponse, mo
 
 	// A value that differs from the image of the create plans a replacement, so
 	// the fill never guesses.
-	stored := model.ImageName.ValueString()
-	switch {
-	case stored == "":
+	if model.ImageName.ValueString() == "" {
 		model.ImageName = types.StringNull()
 		diags.Append(importedImageName(response, &model)...)
-	case !slices.Contains(GPUImageNames, stored):
-		healUnacceptedImageName(response, &model)
 	}
 
 	// initial_auth changes the state only, so the API value must not win.
@@ -170,11 +166,17 @@ func importedImageName(response *readGPUResponse, model *ResourceModel) diag.Dia
 }
 
 // An older import stored the display name of the image, which no configuration can hold.
-func healUnacceptedImageName(response *readGPUResponse, model *ResourceModel) {
+// Create and Update must keep the planned value, so only Read calls this.
+func RefreshImageNameFromResponse(response *readGPUResponse, model ResourceModel) ResourceModel {
+	stored := model.ImageName.ValueString()
+	if stored == "" || slices.Contains(GPUImageNames, stored) {
+		return model
+	}
 	reported := strings.ToLower(response.Data.ImageName)
 	if slices.Contains(GPUImageNames, reported) {
 		model.ImageName = types.StringValue(reported)
 	}
+	return model
 }
 
 // Only the name can change out of band and reconcile in place. A refresh of any other

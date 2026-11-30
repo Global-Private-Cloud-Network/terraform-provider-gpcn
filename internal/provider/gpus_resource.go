@@ -304,6 +304,7 @@ func (r *gpuResource) Read(ctx context.Context, req resource.ReadRequest, resp *
 		return
 	}
 	state = gpu.RefreshGPUModelFromResponse(getGPUResponse, state)
+	state = gpu.RefreshImageNameFromResponse(getGPUResponse, state)
 
 	// Set state to fully populated data
 	diags = resp.State.Set(ctx, state)
