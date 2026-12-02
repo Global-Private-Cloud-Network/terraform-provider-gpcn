@@ -1016,18 +1016,19 @@ func determineIfVMNeedsStopped(state, plan virtualmachines.ResourceModel, live *
 	segmentsOutstanding := !plan.L2SegmentIds.Equal(state.L2SegmentIds) &&
 		!slices.Equal(liveSegmentIds(liveInterfaces), sortedSegmentIds(plan.L2SegmentIds))
 	sizeOutstanding := !state.SizeId.Equal(plan.SizeId) &&
-		live.Data.Configuration.SkuId != plan.SizeId.ValueString()
+		!virtualmachines.CarriesSize(live, plan.SizeId.ValueString())
 
 	return segmentsOutstanding || sizeOutstanding
 }
 
-// liveSegmentIds reads the segments the machine carries now. It renders them the way
-// sortedSegmentIds renders a planned element. An unknown planned element therefore
-// matches no live segment and still asks for a stop.
+// liveSegmentIds reads the segments the machine carries now, through an attached
+// interface only. It renders them the way sortedSegmentIds renders a planned element.
+// An unknown planned element therefore matches no live segment and still asks for a stop.
 func liveSegmentIds(liveInterfaces []networks.ReadVirtualMachineNetworkDataResponseTF) []string {
 	segmentIds := make([]string, 0, len(liveInterfaces))
 	for _, liveInterface := range liveInterfaces {
-		if liveInterface.World.ValueString() != networks.NicWorldL2 || liveInterface.L2SegmentID.IsNull() {
+		if liveInterface.World.ValueString() != networks.NicWorldL2 || liveInterface.L2SegmentID.IsNull() ||
+			liveInterface.OperationState != networks.NicOperationAttached {
 			continue
 		}
 		segmentIds = append(segmentIds, liveInterface.L2SegmentID.String())

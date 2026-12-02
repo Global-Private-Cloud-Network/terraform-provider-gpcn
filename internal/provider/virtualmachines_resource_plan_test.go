@@ -1533,16 +1533,18 @@ func vmStopDecisionDetail(skuId string) *virtualmachines.ReadVirtualMachinesResp
 func vmStopDecisionInterfaces(segmentIds ...string) []networks.ReadVirtualMachineNetworkDataResponseTF {
 	interfaces := make([]networks.ReadVirtualMachineNetworkDataResponseTF, 0, 1+len(segmentIds))
 	interfaces = append(interfaces, networks.ReadVirtualMachineNetworkDataResponseTF{
-		ID:        types.StringValue("nic-1"),
-		IsPrimary: types.BoolValue(true),
-		World:     types.StringValue(networks.NicWorldVpc),
+		ID:             types.StringValue("nic-1"),
+		IsPrimary:      types.BoolValue(true),
+		World:          types.StringValue(networks.NicWorldVpc),
+		OperationState: networks.NicOperationAttached,
 	})
 	for index, segmentId := range segmentIds {
 		interfaces = append(interfaces, networks.ReadVirtualMachineNetworkDataResponseTF{
-			ID:          types.StringValue(fmt.Sprintf("nic-%d", index+2)),
-			IsPrimary:   types.BoolValue(false),
-			World:       types.StringValue(networks.NicWorldL2),
-			L2SegmentID: types.StringValue(segmentId),
+			ID:             types.StringValue(fmt.Sprintf("nic-%d", index+2)),
+			IsPrimary:      types.BoolValue(false),
+			World:          types.StringValue(networks.NicWorldL2),
+			L2SegmentID:    types.StringValue(segmentId),
+			OperationState: networks.NicOperationAttached,
 		})
 	}
 
@@ -1599,6 +1601,35 @@ func TestVirtualMachineStopDecisionStopsForAResize(t *testing.T) {
 
 	if !determineIfVMNeedsStopped(state, plan, live, vmStopDecisionInterfaces()) {
 		t.Error("Expected a stop for a SKU the machine lacks")
+	}
+}
+
+// During a resize the machine shows the target SKU before the resize runs. A job
+// that holds the machine leaves the resize outstanding.
+func TestVirtualMachineStopDecisionStopsForAResizeThatAJobHolds(t *testing.T) {
+	state := vmStopDecisionModel(false, vmPlanTestSizeID)
+	plan := vmStopDecisionModel(false, vmPlanTestSizeID2)
+
+	live := vmStopDecisionDetail(vmPlanTestSizeID2)
+	live.Data.Status = virtualmachines.VMStatusResizing.String()
+	live.Data.HeldBy = &client.HeldBy{JobID: "job-9"}
+
+	if !determineIfVMNeedsStopped(state, plan, live, vmStopDecisionInterfaces()) {
+		t.Error("Expected a stop for a resize that a job still holds")
+	}
+}
+
+// An interface that failed to attach stays listed. Its segment still needs an attach.
+func TestVirtualMachineStopDecisionStopsForASegmentWhoseInterfaceFailed(t *testing.T) {
+	state := vmStopDecisionModel(false, vmPlanTestSizeID, vmPlanTestSegmentID)
+	plan := vmStopDecisionModel(false, vmPlanTestSizeID, vmPlanTestSegmentID, vmPlanTestSegmentID2)
+
+	live := vmStopDecisionDetail(vmPlanTestSizeID)
+	liveInterfaces := vmStopDecisionInterfaces(vmPlanTestSegmentID, vmPlanTestSegmentID2)
+	liveInterfaces[2].OperationState = networks.NicOperationFailed
+
+	if !determineIfVMNeedsStopped(state, plan, live, liveInterfaces) {
+		t.Error("Expected a stop for a segment whose interface failed to attach")
 	}
 }
 
