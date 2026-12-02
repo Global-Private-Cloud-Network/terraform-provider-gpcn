@@ -348,7 +348,7 @@ func UpdateSizeIfChanged(gpcnClient *client.GpcnClient, ctx context.Context, vmI
 
 	// The machine can already carry the planned SKU when a read-back failed after an
 	// earlier resize. GPCN answers 400 for a resize to the size the machine has.
-	if carriesSize(live, plan.SizeId.ValueString()) {
+	if CarriesSize(live, plan.SizeId.ValueString()) {
 		tflog.Info(ctx, LogVirtualMachineAlreadyCarriesTheSize)
 		return diags
 	}

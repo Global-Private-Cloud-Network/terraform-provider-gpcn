@@ -47,6 +47,7 @@ type ReadVirtualMachinesResponse struct {
 		NetworkHotplug  flexBool              `json:"networkHotplug"`
 		ResourceGroupId string                `json:"resourceGroupId"`
 		FailureReason   *string               `json:"failureReason"`
+		HeldBy          *client.HeldBy        `json:"heldBy"`
 		Datacenter      struct {
 			ID          string `json:"id"`
 			Name        string `json:"name"`

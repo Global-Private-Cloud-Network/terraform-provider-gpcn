@@ -95,9 +95,10 @@ func TestUpdateVirtualMachineWaitsOutBusyHolder(t *testing.T) {
 	recorded.check(t, `{"name":"renamed"}`, "send", "poll holder-job", "send")
 }
 
-// machineRow is the SKU and the status that one machine read shows.
+// machineRow is the SKU, the status and the holder job that one machine read shows.
+// An empty holder reads as a null heldBy.
 type machineRow struct {
-	sku, status string
+	sku, status, holder string
 }
 
 func running(sku string) machineRow { return machineRow{sku: sku, status: "Running"} }
@@ -108,8 +109,12 @@ func machineOnSizes(rows ...machineRow) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		row := rows[min(reads, len(rows)-1)]
 		reads++
+		var heldBy any
+		if row.holder != "" {
+			heldBy = map[string]any{"jobId": row.holder}
+		}
 		testutil.WriteJSONResponse(w, map[string]any{"success": true, "data": map[string]any{
-			"id": "vm-1", "status": row.status, "configuration": map[string]any{"skuId": row.sku},
+			"id": "vm-1", "status": row.status, "configuration": map[string]any{"skuId": row.sku}, "heldBy": heldBy,
 		}})
 	}
 }
@@ -138,27 +143,17 @@ func TestUpdateVirtualMachineSizeLeavesASizeTheHolderSet(t *testing.T) {
 	}
 }
 
-// A resize writes the new SKU before it ends, and writes the old one back when
-// it fails. The send meets the resize as the holder and waits for it.
-func TestUpdateVirtualMachineSizeSendsWhileTheMachineIsResizing(t *testing.T) {
-	resizing := machineRow{sku: "sku-2", status: "Resizing"}
-	gpcnClient, recorded := setupBusyOnce(t, http.MethodPut, BASE_URL_V1+"vm-1/size", acceptOwnJob, machineOnSizes(resizing, running("sku-2")))
+// resizeEvents records a resize. The machine reads answer with rows, the holder
+// job ends with holderOutcome, and the resize PUT is accepted.
+func resizeEvents(t *testing.T, holderOutcome string, rows ...machineRow) (*client.GpcnClient, func() []string) {
+	t.Helper()
+	previous := BusyRetryInterval
+	BusyRetryInterval = time.Millisecond
+	t.Cleanup(func() { BusyRetryInterval = previous })
 
-	if err := UpdateVirtualMachineSize(gpcnClient, context.Background(), "vm-1", "sku-2"); err != nil {
-		t.Fatalf("UpdateVirtualMachineSize = %v, want nil", err)
-	}
-	recorded.mu.Lock()
-	defer recorded.mu.Unlock()
-	read := "GET " + BASE_URL_V1 + "vm-1"
-	if want := []string{read, "send", "poll holder-job", read}; !slices.Equal(recorded.events, want) {
-		t.Errorf("events = %q, want %q", recorded.events, want)
-	}
-}
-
-func TestUpdateSizeIfChangedResizesAMachineThatIsResizing(t *testing.T) {
 	var mu sync.Mutex
 	var events []string
-	readMachine := machineOnSizes(machineRow{sku: "sku-2", status: "resizing"})
+	readMachine := machineOnSizes(rows...)
 	_, gpcnClient := testutil.SetupMockServerWithRealTransport(testutil.MockServerConfig{
 		T: t,
 		Handler: func(w http.ResponseWriter, r *http.Request) {
@@ -169,16 +164,74 @@ func TestUpdateSizeIfChangedResizesAMachineThatIsResizing(t *testing.T) {
 				events = append(events, "read")
 				readMachine(w, r)
 			case r.Method == http.MethodPut && r.URL.Path == BASE_URL_V1+"vm-1/size":
-				events = append(events, "send")
+				raw, _ := io.ReadAll(r.Body)
+				events = append(events, "send "+string(raw))
 				acceptOwnJob(w, r)
 			case r.Method == http.MethodPost && r.URL.Path == client.JOBS_BASE_URL_V1:
-				events = append(events, "poll")
-				testutil.HandleJobResponse(w, "own-job", "", true)
+				ids, _ := testutil.ReadRequestBody(r)["jobIds"].([]any)
+				jobID, _ := ids[0].(string)
+				events = append(events, "poll "+jobID)
+				if jobID == "own-job" {
+					testutil.HandleJobResponse(w, jobID, "", true)
+					return
+				}
+				testutil.HandleJobOutcomeResponse(w, jobID, "", holderOutcome, "")
 			default:
 				testutil.LogUnexpectedRequest(t, w, r)
 			}
 		},
 	})
+	return gpcnClient, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(events)
+	}
+}
+
+func TestUpdateVirtualMachineSizeWaitsForTheHolderTheDetailNames(t *testing.T) {
+	gpcnClient, events := resizeEvents(t, "succeeded",
+		machineRow{sku: "sku-2", status: "Resizing", holder: "job-9"}, running("sku-2"))
+
+	if err := UpdateVirtualMachineSize(gpcnClient, context.Background(), "vm-1", "sku-2"); err != nil {
+		t.Fatalf("UpdateVirtualMachineSize = %v, want nil", err)
+	}
+	if want := []string{"read", "poll job-9", "read"}; !slices.Equal(events(), want) {
+		t.Errorf("events = %q, want %q", events(), want)
+	}
+}
+
+func TestUpdateVirtualMachineSizeSendsWhenTheHolderFailed(t *testing.T) {
+	gpcnClient, events := resizeEvents(t, "failed",
+		machineRow{sku: "sku-2", status: "Resizing", holder: "job-9"}, running("sku-1"))
+
+	if err := UpdateVirtualMachineSize(gpcnClient, context.Background(), "vm-1", "sku-2"); err != nil {
+		t.Fatalf("UpdateVirtualMachineSize = %v, want nil", err)
+	}
+	if want := []string{"read", "poll job-9", "read", `send {"skuId":"sku-2"}`, "poll own-job"}; !slices.Equal(events(), want) {
+		t.Errorf("events = %q, want %q", events(), want)
+	}
+}
+
+// A resize can start between the read and the PUT. The PUT then meets it as the
+// holder, and the next read names it while the machine shows the target SKU.
+func TestUpdateVirtualMachineSizeWaitsForAResizeThatStartsAfterTheRead(t *testing.T) {
+	gpcnClient, recorded := setupBusyOnce(t, http.MethodPut, BASE_URL_V1+"vm-1/size", acceptOwnJob, machineOnSizes(
+		running("sku-1"), machineRow{sku: "sku-2", status: "Resizing", holder: "holder-job"}, running("sku-2")))
+
+	if err := UpdateVirtualMachineSize(gpcnClient, context.Background(), "vm-1", "sku-2"); err != nil {
+		t.Fatalf("UpdateVirtualMachineSize = %v, want nil", err)
+	}
+	recorded.mu.Lock()
+	defer recorded.mu.Unlock()
+	read := "GET " + BASE_URL_V1 + "vm-1"
+	if want := []string{read, "send", "poll holder-job", read, "poll holder-job", read}; !slices.Equal(recorded.events, want) {
+		t.Errorf("events = %q, want %q", recorded.events, want)
+	}
+}
+
+func TestUpdateSizeIfChangedWaitsForAMachineThatIsResizing(t *testing.T) {
+	gpcnClient, events := resizeEvents(t, "succeeded",
+		machineRow{sku: "sku-2", status: "Resizing", holder: "job-9"}, running("sku-2"))
 
 	state := createTestVMModel("test-vm", testVMImage, false)
 	state.SizeId = types.StringValue("sku-1")
@@ -186,15 +239,14 @@ func TestUpdateSizeIfChangedResizesAMachineThatIsResizing(t *testing.T) {
 	plan.SizeId = types.StringValue("sku-2")
 	live := newVMResponse("vm-1", "test-vm")
 	live.Data.Configuration.SkuId = "sku-2"
-	live.Data.Status = "resizing"
+	live.Data.Status = "Resizing"
+	live.Data.HeldBy = &client.HeldBy{JobID: "job-9"}
 
 	if diags := UpdateSizeIfChanged(gpcnClient, context.Background(), "vm-1", state, plan, live); diags.HasError() {
 		t.Fatalf("UpdateSizeIfChanged = %v, want no error", diags)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if want := []string{"read", "send", "poll"}; !slices.Equal(events, want) {
-		t.Errorf("events = %q, want %q", events, want)
+	if want := []string{"read", "poll job-9", "read"}; !slices.Equal(events(), want) {
+		t.Errorf("events = %q, want %q", events(), want)
 	}
 }
 
