@@ -164,38 +164,21 @@ func TestAddL2SegmentInterfaceReportsAFailedInterfaceWithoutAReason(t *testing.T
 	}
 }
 
+// An interface in attaching is not attached yet, so the attach goes out. The POST
+// meets the job of the attach in progress, and the read after it ends shows the
+// interface attached.
 func TestAddL2SegmentInterfaceSendsWhileTheSegmentIsAttaching(t *testing.T) {
-	var mu sync.Mutex
-	var events []string
-	listInterfaces := interfacesOnSegments(segmentRow{segment: "seg-1", state: "attaching"})
-	_, gpcnClient := testutil.SetupMockServerWithRealTransport(testutil.MockServerConfig{
-		T: t,
-		Handler: func(w http.ResponseWriter, r *http.Request) {
-			mu.Lock()
-			defer mu.Unlock()
-			switch {
-			case r.Method == http.MethodGet && r.URL.Path == interfacesPath:
-				events = append(events, "read")
-				listInterfaces(w, r)
-			case r.Method == http.MethodPost && r.URL.Path == interfacesPath:
-				events = append(events, "send")
-				acceptOwnJob(w, r)
-			case r.Method == http.MethodPost && r.URL.Path == client.JOBS_BASE_URL_V1:
-				events = append(events, "poll")
-				testutil.HandleJobResponse(w, "own-job", "", true)
-			default:
-				testutil.LogUnexpectedRequest(t, w, r)
-			}
-		},
-	})
+	attaching := segmentRow{segment: "seg-1", state: "attaching"}
+	gpcnClient, recorded := setupBusyOnce(t, http.MethodPost, interfacesPath, acceptOwnJob, interfacesOnSegments(attaching, attachedTo("seg-1")))
 
 	if err := AddL2SegmentInterface(gpcnClient, context.Background(), "vm-1", "seg-1"); err != nil {
 		t.Fatalf("AddL2SegmentInterface = %v, want nil", err)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if want := []string{"read", "send", "poll"}; !slices.Equal(events, want) {
-		t.Errorf("events = %q, want %q", events, want)
+	recorded.mu.Lock()
+	defer recorded.mu.Unlock()
+	read := "GET " + interfacesPath
+	if want := []string{read, "send", "poll holder-job", read}; !slices.Equal(recorded.events, want) {
+		t.Errorf("events = %q, want %q", recorded.events, want)
 	}
 }
 
