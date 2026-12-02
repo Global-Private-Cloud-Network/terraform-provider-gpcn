@@ -39,6 +39,7 @@ type readVolumesResponse struct {
 			Country     string `json:"country"`
 		} `json:"datacenter"`
 		ResourceGroupId    string `json:"resourceGroupId"`
+		Status             string `json:"status"`
 		VirtualMachineId   string `json:"virtualMachineId"`
 		VirtualMachineName string `json:"virtualMachineName"`
 		CreatedAt          string `json:"createdAt"`

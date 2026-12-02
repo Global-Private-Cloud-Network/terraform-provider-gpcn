@@ -8,11 +8,31 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"terraform-provider-gpcn/internal/client"
 
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
+
+// The volume statuses that decide whether an attach is done.
+const (
+	VolumeStatusAttached = "attached"
+	VolumeStatusError    = "error"
+)
+
+// AttachDone reports whether the volume is attached to the machine. A cancelled
+// attach can leave the volume in error on the machine. A second attach does not
+// repair that volume, so AttachDone returns an error for it.
+func AttachDone(volumeId, virtualMachineId, liveMachineId, liveStatus string) (bool, error) {
+	if liveMachineId != virtualMachineId {
+		return false, nil
+	}
+	if strings.EqualFold(liveStatus, VolumeStatusError) {
+		return false, fmt.Errorf(ErrDetailVolumeInErrorOnMachine, volumeId, virtualMachineId)
+	}
+	return strings.EqualFold(liveStatus, VolumeStatusAttached), nil
+}
 
 // Attach a volume to the virtual machine
 func AddVolumeToVirtualMachine(gpcnClient *client.GpcnClient, ctx context.Context, virtualMachineId, volumeId string) error {
@@ -30,8 +50,9 @@ func AddVolumeToVirtualMachine(gpcnClient *client.GpcnClient, ctx context.Contex
 		if err != nil {
 			return nil, err
 		}
-		if volume.Data.VirtualMachineId == virtualMachineId {
-			return nil, nil
+		done, err := AttachDone(volumeId, virtualMachineId, volume.Data.VirtualMachineId, volume.Data.Status)
+		if err != nil || done {
+			return nil, err
 		}
 
 		request, err := http.NewRequestWithContext(ctx, "PUT", BASE_URL_V1+volumeId+"/attach", bytes.NewBuffer(jsonAttachVolumeRequestBody))

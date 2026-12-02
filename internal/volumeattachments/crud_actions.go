@@ -17,6 +17,15 @@ func GetAttachedVMId(gpcnClient *client.GpcnClient, ctx context.Context, volumeI
 	return vol.Data.VirtualMachineId, nil
 }
 
+// GetAttachment returns the VM ID and the status that the volume reads.
+func GetAttachment(gpcnClient *client.GpcnClient, ctx context.Context, volumeId string) (string, string, error) {
+	vol, err := volumes.GetVolume(gpcnClient, ctx, volumeId)
+	if err != nil {
+		return "", "", err
+	}
+	return vol.Data.VirtualMachineId, vol.Data.Status, nil
+}
+
 // GPCN accepts an attach to a Running, Stopped or Shutoff machine, so the
 // provider does not stop it. GPCN refuses any other status, and that refusal
 // reaches the operator.

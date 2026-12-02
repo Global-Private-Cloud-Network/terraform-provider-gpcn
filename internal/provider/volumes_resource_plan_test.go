@@ -1408,3 +1408,54 @@ resource "gpcn_volume_attachment" "test" {
 `, proxy.url, volPlanTestID))
 	proxy.checkSentAgain(t, map[string]string{detachRequest: ""})
 }
+
+func TestVolumeAttachmentResourcePlanCreateReportsAVolumeInError(t *testing.T) {
+	var mu sync.Mutex
+	attaches := 0
+	volumePath := "/v1/resource/volumes/" + volPlanTestID
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/auth/check":
+			testutil.HandleAuthCheck(w)
+		case r.Method == http.MethodGet && r.URL.Path == volumePath:
+			testutil.WriteJSONResponse(w, map[string]any{
+				"success": true,
+				"data":    map[string]any{"id": volPlanTestID, "virtualMachineId": "vm-1", "status": "error"},
+			})
+		case r.Method == http.MethodPut && r.URL.Path == volumePath+"/attach":
+			attaches++
+			testutil.HandleCreateJobResponse(w, "job-attach")
+		default:
+			testutil.LogUnexpectedRequest(t, w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testProtoV6ProviderFactories,
+		Steps: []resource.TestStep{{
+			Config: fmt.Sprintf(`
+provider "gpcn" {
+  host    = %q
+  api_key = "test-key"
+}
+
+resource "gpcn_volume_attachment" "test" {
+  volume_id          = %q
+  virtual_machine_id = "vm-1"
+}
+`, server.URL, volPlanTestID),
+			ExpectError: regexp.MustCompile(`(?s)Unable to attach volume.*` + strings.ReplaceAll(regexp.QuoteMeta(
+				"volume vol-1 is in status error on virtual machine vm-1, which an attach that did not finish can leave. Detach it in the GPCN™ console, then apply again",
+			), " ", `\s+`)),
+		}},
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	if attaches != 0 {
+		t.Errorf("attach requests = %d, want 0", attaches)
+	}
+}

@@ -6,6 +6,7 @@ import (
 
 	"terraform-provider-gpcn/internal/client"
 	"terraform-provider-gpcn/internal/volumeattachments"
+	"terraform-provider-gpcn/internal/volumes"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -92,14 +93,19 @@ func (r *volumeAttachmentResource) Create(ctx context.Context, req resource.Crea
 	volumeId := plan.VolumeId.ValueString()
 
 	// Idempotency: check if already attached
-	currentVMId, err := volumeattachments.GetAttachedVMId(r.client, ctx, volumeId)
+	currentVMId, currentStatus, err := volumeattachments.GetAttachment(r.client, ctx, volumeId)
 	if err != nil {
 		resp.Diagnostics.AddError(volumeattachments.ErrSummaryUnableToAttachVolume, err.Error())
 		return
 	}
-	if currentVMId == vmId {
+	attached, err := volumes.AttachDone(volumeId, vmId, currentVMId, currentStatus)
+	if err != nil {
+		resp.Diagnostics.AddError(volumeattachments.ErrSummaryUnableToAttachVolume, err.Error())
+		return
+	}
+	if attached {
 		tflog.Info(ctx, volumeattachments.LogVolumeAlreadyAttached)
-	} else if currentVMId != "" {
+	} else if currentVMId != "" && currentVMId != vmId {
 		resp.Diagnostics.AddError(
 			volumeattachments.ErrSummaryUnableToAttachVolume,
 			fmt.Sprintf(volumeattachments.ErrDetailVolumeAlreadyAttached, volumeId, currentVMId, vmId),

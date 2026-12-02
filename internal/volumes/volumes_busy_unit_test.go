@@ -153,15 +153,70 @@ func TestDeleteVolumeWaitsOutBusyHolder(t *testing.T) {
 	recorded.check(t, "", "GET "+BASE_URL_V1+"vol-1", "send", "poll holder-job", "send", "poll own-job")
 }
 
-// volumeOnMachines answers each volume read with the next machine of the list.
+// volumeOnMachines answers each volume read with the next machine of the list. A
+// volume on a machine reads attached.
 func volumeOnMachines(machines ...string) http.HandlerFunc {
 	reads := 0
 	return func(w http.ResponseWriter, _ *http.Request) {
 		machine := machines[min(reads, len(machines)-1)]
 		reads++
-		testutil.WriteJSONResponse(w, map[string]any{"success": true, "data": map[string]any{
-			"id": "vol-1", "virtualMachineId": machine,
-		}})
+		data := map[string]any{"id": "vol-1", "virtualMachineId": machine}
+		if machine != "" {
+			data["status"] = VolumeStatusAttached
+		}
+		testutil.WriteJSONResponse(w, map[string]any{"success": true, "data": data})
+	}
+}
+
+// attachOnce records the requests of one attach. The volume read answers with
+// volume, and every job ends with success.
+func attachOnce(t *testing.T, volume map[string]any) (*client.GpcnClient, *[]string) {
+	t.Helper()
+	var mu sync.Mutex
+	events := []string{}
+	_, gpcnClient := testutil.SetupMockServerWithRealTransport(testutil.MockServerConfig{
+		T: t,
+		Handler: func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			events = append(events, r.Method+" "+r.URL.Path)
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == BASE_URL_V1+"vol-1":
+				testutil.WriteJSONResponse(w, map[string]any{"success": true, "data": volume})
+			case r.Method == http.MethodPut && r.URL.Path == BASE_URL_V1+"vol-1/attach":
+				acceptOwnJob(w, r)
+			case r.Method == http.MethodPost && r.URL.Path == client.JOBS_BASE_URL_V1:
+				testutil.HandleJobResponse(w, "own-job", "", true)
+			default:
+				testutil.LogUnexpectedRequest(t, w, r)
+			}
+		},
+	})
+	return gpcnClient, &events
+}
+
+func TestAddVolumeToVirtualMachineReportsAVolumeInError(t *testing.T) {
+	gpcnClient, events := attachOnce(t, map[string]any{"id": "vol-1", "virtualMachineId": "vm-1", "status": "error"})
+
+	err := AddVolumeToVirtualMachine(gpcnClient, context.Background(), "vm-1", "vol-1")
+	want := "volume vol-1 is in status error on virtual machine vm-1, which an attach that did not finish can leave. Detach it in the GPCN™ console, then apply again"
+	if err == nil || err.Error() != want {
+		t.Fatalf("AddVolumeToVirtualMachine = %v, want %q", err, want)
+	}
+	if want := []string{"GET " + BASE_URL_V1 + "vol-1"}; !slices.Equal(*events, want) {
+		t.Errorf("events = %q, want %q", *events, want)
+	}
+}
+
+func TestAddVolumeToVirtualMachineSendsWhileTheVolumeIsAttaching(t *testing.T) {
+	gpcnClient, events := attachOnce(t, map[string]any{"id": "vol-1", "virtualMachineId": nil, "status": "attaching"})
+
+	if err := AddVolumeToVirtualMachine(gpcnClient, context.Background(), "vm-1", "vol-1"); err != nil {
+		t.Fatalf("AddVolumeToVirtualMachine = %v, want nil", err)
+	}
+	want := []string{"GET " + BASE_URL_V1 + "vol-1", "PUT " + BASE_URL_V1 + "vol-1/attach", "POST " + client.JOBS_BASE_URL_V1}
+	if !slices.Equal(*events, want) {
+		t.Errorf("events = %q, want %q", *events, want)
 	}
 }
 
