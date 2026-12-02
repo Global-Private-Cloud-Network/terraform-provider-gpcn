@@ -21,9 +21,9 @@ const (
 	VolumeStatusError    = "error"
 )
 
-// AttachDone reports whether the volume is attached to the machine. A cancelled
-// attach can leave the volume in error on the machine. A second attach does not
-// repair that volume, so AttachDone returns an error for it.
+// AttachDone reports whether the volume is attached to the machine. An attach that
+// did not finish can leave the volume in error on the machine. AttachDone returns
+// an error for that volume, and the operator detaches it.
 func AttachDone(volumeId, virtualMachineId, liveMachineId, liveStatus string) (bool, error) {
 	if liveMachineId != virtualMachineId {
 		return false, nil
