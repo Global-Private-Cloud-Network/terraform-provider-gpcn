@@ -88,12 +88,18 @@ func UpdateL2SegmentsIfChanged(gpcnClient *client.GpcnClient, ctx context.Contex
 			if inter.World.ValueString() != networks.NicWorldL2 || inter.L2SegmentID.ValueString() != segmentId {
 				continue
 			}
-			if err := networks.SegmentInterfaceFailure(inter, vmID); err != nil {
-				diags.AddError(
-					ErrSummaryErrorUpdatingNetworkInterfaces,
-					err.Error(),
-				)
-				return diags
+			// A failed interface stays listed, and GPCN refuses a second interface on
+			// one segment. The detach frees the segment for the attach below.
+			if inter.OperationState == networks.NicOperationFailed {
+				tflog.Info(ctx, fmt.Sprintf(LogDetachingFailedSegmentInterface, inter.ID.ValueString(), segmentId))
+				if err := networks.RemoveNetworkInterface(gpcnClient, ctx, vmID, inter.ID.ValueString()); err != nil {
+					diags.AddError(
+						ErrSummaryErrorUpdatingNetworkInterfaces,
+						err.Error(),
+					)
+					return diags
+				}
+				continue
 			}
 			if inter.OperationState == networks.NicOperationAttached {
 				attached = true

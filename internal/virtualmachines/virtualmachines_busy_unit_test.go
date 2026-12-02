@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"terraform-provider-gpcn/internal/client"
+	"terraform-provider-gpcn/internal/networks"
 	"terraform-provider-gpcn/internal/testutil"
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -272,4 +273,106 @@ func TestStartVirtualMachineWaitsOutBusyHolder(t *testing.T) {
 		t.Fatalf("StartVirtualMachine = %v, want nil", err)
 	}
 	recorded.check(t, "", "send", "poll holder-job", "send", "GET "+BASE_URL_V1+"vm-1")
+}
+
+// segmentRead is one interface read of vm-1. Each element is the operation state of
+// the interface on segment-b, and an empty one lists no such interface.
+type segmentRead string
+
+// segmentEvents records a segment update of vm-1. Each interface read answers with
+// the next element of reads. The first attach POST meets the job attach-job as the
+// holder when busyOnce is set. Every job ends with success.
+func segmentEvents(t *testing.T, busyOnce bool, reads ...segmentRead) (*client.GpcnClient, func() []string) {
+	t.Helper()
+	previous := networks.BusyRetryInterval
+	networks.BusyRetryInterval = time.Millisecond
+	t.Cleanup(func() { networks.BusyRetryInterval = previous })
+
+	interfacesPath := BASE_URL_V1 + "vm-1/network-interfaces"
+	var mu sync.Mutex
+	var events []string
+	posts, interfaceReads := 0, 0
+	_, gpcnClient := testutil.SetupMockServerWithRealTransport(testutil.MockServerConfig{
+		T: t,
+		Handler: func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == interfacesPath:
+				events = append(events, "read")
+				read := reads[min(interfaceReads, len(reads)-1)]
+				interfaceReads++
+				data := []map[string]any{
+					{"id": "nic-1", "networkInterface": 0, "isPrimary": 1, "world": networks.NicWorldVpc, "vpcId": "vpc-1", "operationState": "attached"},
+					{"id": "nic-segment-a", "networkInterface": 1, "world": networks.NicWorldL2, "l2SegmentId": "segment-a", "operationState": "attached"},
+				}
+				if read != "" {
+					data = append(data, map[string]any{"id": "nic-segment-b", "networkInterface": 2, "world": networks.NicWorldL2, "l2SegmentId": "segment-b", "operationState": string(read)})
+				}
+				testutil.WriteJSONResponse(w, map[string]any{"success": true, "data": data})
+			case r.Method == http.MethodPost && r.URL.Path == interfacesPath:
+				raw, _ := io.ReadAll(r.Body)
+				events = append(events, "attach "+string(raw))
+				posts++
+				if busyOnce && posts == 1 {
+					testutil.HandleBusyResponse(w, "attach-job")
+					return
+				}
+				acceptOwnJob(w, r)
+			case r.Method == http.MethodDelete && r.URL.Path == interfacesPath+"/nic-segment-b":
+				events = append(events, "detach nic-segment-b")
+				testutil.HandleCreateJobResponse(w, "detach-job")
+			case r.Method == http.MethodPost && r.URL.Path == client.JOBS_BASE_URL_V1:
+				ids, _ := testutil.ReadRequestBody(r)["jobIds"].([]any)
+				jobID, _ := ids[0].(string)
+				events = append(events, "poll "+jobID)
+				testutil.HandleJobResponse(w, jobID, "", true)
+			default:
+				testutil.LogUnexpectedRequest(t, w, r)
+			}
+		},
+	})
+	return gpcnClient, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(events)
+	}
+}
+
+func TestUpdateL2SegmentsIfChangedReplacesAFailedInterface(t *testing.T) {
+	gpcnClient, events := segmentEvents(t, false, "")
+
+	state := segmentModelWithIds("segment-a")
+	plan := segmentModelWithIds("segment-a", "segment-b")
+	nics := l2SegmentNics("segment-a", "segment-b")
+	nics[2].OperationState = networks.NicOperationFailed
+	nics[2].OperationError = "port binding refused"
+
+	if diags := UpdateL2SegmentsIfChanged(gpcnClient, context.Background(), "vm-1", state, plan, nics); diags.HasError() {
+		t.Fatalf("UpdateL2SegmentsIfChanged = %v, want no error", diags)
+	}
+	want := []string{"detach nic-segment-b", "poll detach-job", "read", `attach {"l2SegmentId":"segment-b"}`, "poll own-job"}
+	if !slices.Equal(events(), want) {
+		t.Errorf("events = %q, want %q", events(), want)
+	}
+}
+
+// An interface in attaching is not attached yet, so the update goes on to the attach.
+// The attach meets the job of the attach in progress, waits for it, and then reads
+// the interface attached.
+func TestUpdateL2SegmentsIfChangedSendsForAnAttachingInterface(t *testing.T) {
+	gpcnClient, events := segmentEvents(t, true, "attaching", "attached")
+
+	state := segmentModelWithIds("segment-a")
+	plan := segmentModelWithIds("segment-a", "segment-b")
+	nics := l2SegmentNics("segment-a", "segment-b")
+	nics[2].OperationState = "attaching"
+
+	if diags := UpdateL2SegmentsIfChanged(gpcnClient, context.Background(), "vm-1", state, plan, nics); diags.HasError() {
+		t.Fatalf("UpdateL2SegmentsIfChanged = %v, want no error", diags)
+	}
+	want := []string{"read", `attach {"l2SegmentId":"segment-b"}`, "poll attach-job", "read"}
+	if !slices.Equal(events(), want) {
+		t.Errorf("events = %q, want %q", events(), want)
+	}
 }
