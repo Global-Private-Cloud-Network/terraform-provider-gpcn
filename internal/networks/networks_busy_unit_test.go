@@ -141,7 +141,7 @@ func TestAddL2SegmentInterfaceReportsAFailedInterface(t *testing.T) {
 	gpcnClient, recorded := setupBusyOnce(t, http.MethodPost, interfacesPath, acceptOwnJob, interfacesOnSegments(noSegment, failed))
 
 	err := AddL2SegmentInterface(gpcnClient, context.Background(), "vm-1", "seg-1")
-	want := "the interface nic-2 of virtual machine vm-1 on L2 segment seg-1 failed to attach (port binding refused). Detach it, then apply again"
+	want := "the interface nic-2 of virtual machine vm-1 on L2 segment seg-1 failed to attach (port binding refused). Detach it in the GPCN™ console, then apply again"
 	if err == nil || err.Error() != want {
 		t.Fatalf("AddL2SegmentInterface = %v, want %q", err, want)
 	}
@@ -158,7 +158,7 @@ func TestAddL2SegmentInterfaceReportsAFailedInterfaceWithoutAReason(t *testing.T
 	gpcnClient, _ := setupBusyOnce(t, http.MethodPost, interfacesPath, acceptOwnJob, interfacesOnSegments(failed))
 
 	err := AddL2SegmentInterface(gpcnClient, context.Background(), "vm-1", "seg-1")
-	want := "the interface nic-2 of virtual machine vm-1 on L2 segment seg-1 failed to attach (no reason given). Detach it, then apply again"
+	want := "the interface nic-2 of virtual machine vm-1 on L2 segment seg-1 failed to attach (no reason given). Detach it in the GPCN™ console, then apply again"
 	if err == nil || err.Error() != want {
 		t.Fatalf("AddL2SegmentInterface = %v, want %q", err, want)
 	}
