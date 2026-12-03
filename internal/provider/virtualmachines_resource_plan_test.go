@@ -1633,6 +1633,42 @@ func TestVirtualMachineStopDecisionStopsForASegmentWhoseInterfaceFailed(t *testi
 	}
 }
 
+// GPCN refuses the detach of an interface while a machine without network hotplug runs,
+// whatever the state of the interface. Only a removed segment with no interface left
+// needs no stop.
+func TestVirtualMachineStopDecisionStopsForARemovedSegmentInAnyState(t *testing.T) {
+	cases := []struct {
+		name           string
+		operationState string
+		interfaceLeft  bool
+		wantStop       bool
+	}{
+		{name: "attached", operationState: networks.NicOperationAttached, interfaceLeft: true, wantStop: true},
+		{name: "failed", operationState: networks.NicOperationFailed, interfaceLeft: true, wantStop: true},
+		{name: "detaching", operationState: "detaching", interfaceLeft: true, wantStop: true},
+		{name: "attaching", operationState: "attaching", interfaceLeft: true, wantStop: true},
+		{name: "no interface left", interfaceLeft: false, wantStop: false},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			state := vmStopDecisionModel(false, vmPlanTestSizeID, vmPlanTestSegmentID, vmPlanTestSegmentID2)
+			plan := vmStopDecisionModel(false, vmPlanTestSizeID, vmPlanTestSegmentID)
+
+			live := vmStopDecisionDetail(vmPlanTestSizeID)
+			liveInterfaces := vmStopDecisionInterfaces(vmPlanTestSegmentID)
+			if testCase.interfaceLeft {
+				liveInterfaces = vmStopDecisionInterfaces(vmPlanTestSegmentID, vmPlanTestSegmentID2)
+				liveInterfaces[2].OperationState = testCase.operationState
+			}
+
+			if got := determineIfVMNeedsStopped(state, plan, live, liveInterfaces); got != testCase.wantStop {
+				t.Errorf("Expected stop %t for a removed segment, got %t", testCase.wantStop, got)
+			}
+		})
+	}
+}
+
 // An image with network hotplug takes every change while the machine runs.
 func TestVirtualMachineStopDecisionSkipsAMachineWithHotplug(t *testing.T) {
 	state := vmStopDecisionModel(true, vmPlanTestSizeID)
