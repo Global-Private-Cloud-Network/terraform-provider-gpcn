@@ -1014,26 +1014,49 @@ func determineIfVMNeedsStopped(state, plan virtualmachines.ResourceModel, live *
 	}
 
 	segmentsOutstanding := !plan.L2SegmentIds.Equal(state.L2SegmentIds) &&
-		!slices.Equal(liveSegmentIds(liveInterfaces), sortedSegmentIds(plan.L2SegmentIds))
+		segmentChangeOutstanding(sortedSegmentIds(state.L2SegmentIds), sortedSegmentIds(plan.L2SegmentIds), liveInterfaces)
 	sizeOutstanding := !state.SizeId.Equal(plan.SizeId) &&
-		live.Data.Configuration.SkuId != plan.SizeId.ValueString()
+		!virtualmachines.CarriesSize(live, plan.SizeId.ValueString())
 
 	return segmentsOutstanding || sizeOutstanding
 }
 
-// liveSegmentIds reads the segments the machine carries now. It renders them the way
-// sortedSegmentIds renders a planned element. An unknown planned element therefore
-// matches no live segment and still asks for a stop.
-func liveSegmentIds(liveInterfaces []networks.ReadVirtualMachineNetworkDataResponseTF) []string {
-	segmentIds := make([]string, 0, len(liveInterfaces))
+// segmentChangeOutstanding asks each segment step its own question. The add step skips
+// only an attached interface. The removal step detaches an interface in any state, and
+// GPCN refuses that detach while the machine runs.
+func segmentChangeOutstanding(stateSegmentIds, planSegmentIds []string, liveInterfaces []networks.ReadVirtualMachineNetworkDataResponseTF) bool {
+	attached, present := liveSegmentIds(liveInterfaces)
+	for _, segmentId := range planSegmentIds {
+		if !slices.Contains(stateSegmentIds, segmentId) && !attached[segmentId] {
+			return true
+		}
+	}
+	for _, segmentId := range stateSegmentIds {
+		if !slices.Contains(planSegmentIds, segmentId) && present[segmentId] {
+			return true
+		}
+	}
+	return false
+}
+
+// liveSegmentIds reads the segments of the L2 interfaces on the machine, first through
+// an attached interface only, then through an interface in any state. It renders them
+// the way sortedSegmentIds renders a planned element. An unknown planned element
+// therefore matches no live segment and still asks for a stop.
+func liveSegmentIds(liveInterfaces []networks.ReadVirtualMachineNetworkDataResponseTF) (attached, present map[string]bool) {
+	attached = make(map[string]bool, len(liveInterfaces))
+	present = make(map[string]bool, len(liveInterfaces))
 	for _, liveInterface := range liveInterfaces {
 		if liveInterface.World.ValueString() != networks.NicWorldL2 || liveInterface.L2SegmentID.IsNull() {
 			continue
 		}
-		segmentIds = append(segmentIds, liveInterface.L2SegmentID.String())
+		segmentId := liveInterface.L2SegmentID.String()
+		present[segmentId] = true
+		if liveInterface.OperationState == networks.NicOperationAttached {
+			attached[segmentId] = true
+		}
 	}
-	slices.Sort(segmentIds)
-	return segmentIds
+	return attached, present
 }
 
 // sortedSegmentIds reads a segment list in a stable order. GPCN gives the interfaces of

@@ -83,10 +83,30 @@ func UpdateL2SegmentsIfChanged(gpcnClient *client.GpcnClient, ctx context.Contex
 	}
 
 	for _, segmentId := range added {
-		if slices.ContainsFunc(networkInterfaces, func(inter networks.ReadVirtualMachineNetworkDataResponseTF) bool {
-			return inter.World.ValueString() == networks.NicWorldL2 &&
-				inter.L2SegmentID.ValueString() == segmentId
-		}) {
+		attached := false
+		for _, inter := range networkInterfaces {
+			if inter.World.ValueString() != networks.NicWorldL2 || inter.L2SegmentID.ValueString() != segmentId {
+				continue
+			}
+			// A failed interface stays listed, and GPCN refuses a second interface on
+			// one segment. The detach frees the segment for the attach below.
+			if inter.OperationState == networks.NicOperationFailed {
+				tflog.Info(ctx, fmt.Sprintf(LogDetachingFailedSegmentInterface, inter.ID.ValueString(), segmentId))
+				if err := networks.RemoveNetworkInterface(gpcnClient, ctx, vmID, inter.ID.ValueString()); err != nil {
+					diags.AddError(
+						ErrSummaryErrorUpdatingNetworkInterfaces,
+						err.Error(),
+					)
+					return diags
+				}
+				continue
+			}
+			if inter.OperationState == networks.NicOperationAttached {
+				attached = true
+				break
+			}
+		}
+		if attached {
 			continue
 		}
 		if err := networks.AddL2SegmentInterface(gpcnClient, ctx, vmID, segmentId); err != nil {
@@ -334,7 +354,7 @@ func UpdateSizeIfChanged(gpcnClient *client.GpcnClient, ctx context.Context, vmI
 
 	// The machine can already carry the planned SKU when a read-back failed after an
 	// earlier resize. GPCN answers 400 for a resize to the size the machine has.
-	if live.Data.Configuration.SkuId == plan.SizeId.ValueString() {
+	if CarriesSize(live, plan.SizeId.ValueString()) {
 		tflog.Info(ctx, LogVirtualMachineAlreadyCarriesTheSize)
 		return diags
 	}

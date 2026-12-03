@@ -6,7 +6,7 @@ BREAKING CHANGES:
 
 ENHANCEMENTS:
 
-- **Virtual Machine, GPU, Volume, Volume Attachment, L2 Segment, Subnet, Security Group, Elastic IP**: an update or destroy that finds the resource held by another job waits up to `polling_timeout` for that job to end and sends the request again. Before, it failed and had to be run again.
+- **Virtual Machine, GPU, Volume, Volume Attachment, L2 Segment, Subnet, Security Group, Elastic IP**: an update, a destroy, or an attach, stop or start that a create sends, waits up to `polling_timeout` for another job that holds the resource and then sends the request again. A segment attach, a volume attach or detach, a VM resize and a volume resize first read the resource and send nothing when the work is already done. Each request has its own wait, so a destroy that sends several requests can wait for several jobs. Before, the request failed and had to be run again.
 
 BUG FIXES:
 
@@ -16,8 +16,11 @@ BUG FIXES:
 - **Virtual Machine**: destroying a machine that a failed create left behind releases its elastic IP by the same rule as any other destroy: only when its primary interface is on a VPC. When the provider cannot read the interfaces, or none of them is primary, it releases the address as before and warns.
 - **VPC, VPN Connection, VPN Gateway**: when the wait for the job that holds the resource runs out after a read that did not return that job, the error says that the API key cannot read it. Before, it said that the job had ended.
 - **VPN Connection**: an update cancelled while it waits for another job no longer says that the change may still apply.
-- **Provider**: a destroy that waits for another job no longer drops the resource from state when the read of that job answers 404.
+- **VPC, VPN Connection, VPN Gateway**: a destroy that waits for another job no longer drops the resource from state when the read of that job answers 404.
 - **Volume Attachment**: a destroy no longer detaches a volume that has moved to another machine.
+- **Virtual Machine**: an update no longer counts an L2 segment as attached when its interface failed to attach. It detaches that interface and attaches the segment again.
+- **Virtual Machine**: a resize that another job is still running is waited out instead of being counted as done.
+- **Volume Attachment**: an attach that a cancelled job left in status `error` is reported instead of being recorded as attached.
 - **GPU**: importing a GPU sets `image_name` from the image the GPU was created with, so the plan after an import no longer proposes replacing the GPU. A state that an earlier import filled with the image's display name is corrected on the next refresh once GPCN™ reports an accepted image name. A GPU whose image `image_name` does not accept is imported with a warning, and `lifecycle { ignore_changes = [image_name] }` adopts it.
 
 ## 1.8.0 (November 24, 2026)

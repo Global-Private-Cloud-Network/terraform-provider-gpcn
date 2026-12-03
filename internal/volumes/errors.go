@@ -18,4 +18,5 @@ const (
 	ErrDetailUnableToUpdateVolumeWithID = "Unable to update GPCN Volume with ID '%s'"
 	ErrDetailUnableToDeleteVolumeWithID = "Unable to delete GPCN Volume with ID '%s'"
 	ErrDetailVolumeTypeSpelling         = "volume_type %q is spelled differently from what GPCN reports; use %q"
+	ErrDetailVolumeInErrorOnMachine     = "volume %s is in status error on virtual machine %s, which an attach that did not finish can leave. Detach it in the GPCN™ console, then apply again"
 )

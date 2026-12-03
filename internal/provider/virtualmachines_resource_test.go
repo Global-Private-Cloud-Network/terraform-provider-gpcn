@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -44,9 +45,8 @@ resource "gpcn_vpc_subnet" "vm_subnet" {
 `, suffix, octet)
 }
 
-// vmOctetSlot names the block each of the six acceptance cases owns. Each case takes
-// its own /16, so parallel cases never share a block. Slots 6 and 7 wait for the next
-// cases.
+// vmOctetSlot names the block each of the seven acceptance cases owns. Each case takes
+// its own /16, so parallel cases never share a block. Slot 7 waits for the next case.
 var vmOctetSlot = map[string]int{
 	"TestVirtualMachinesAuth":                     0,
 	"TestVirtualMachinesVolumeAttachment":         1,
@@ -54,6 +54,7 @@ var vmOctetSlot = map[string]int{
 	"TestVirtualMachinesChangePublicIpAllocation": 3,
 	"TestVirtualMachinesResource":                 4,
 	"TestVirtualMachinesFirstBoot":                5,
+	"TestVirtualMachinesL2Segment":                6,
 }
 
 const (
@@ -735,6 +736,93 @@ func TestVirtualMachinesFirstBoot(t *testing.T) {
 					},
 				},
 				Check: resource.TestCheckResourceAttr(gpcnVirtualMachineTest, "user_data", userData),
+			},
+		},
+	})
+}
+
+// Segments live only in an L2-capable data center, so the case builds its VPC, its
+// subnet and its machine there.
+func TestVirtualMachinesL2Segment(t *testing.T) {
+	t.Parallel()
+	datacenterID := os.Getenv(l2SegmentTestDatacenterEnvVar)
+	rName := acctest.RandString(8)
+	vpcOctet := vpcTestOctetFor(t, t.Name())
+	segmentName := fmt.Sprintf("vm-l2-segment-%s", rName)
+	vmName := fmt.Sprintf("vm-l2-%s", rName)
+
+	config := func(segmentIds string) string {
+		return providerConfig + fmt.Sprintf(`
+data "gpcn_virtualmachine_images" "vm_image" {
+	datacenter_id = %[1]q
+	image_name    = "Alma Linux 8"
+}
+
+data "gpcn_virtualmachine_sizes" "vm_size" {
+	datacenter_id = %[1]q
+	category      = "general-purpose"
+	min_cpu       = 2
+}
+
+resource "gpcn_vpc" "vm_vpc" {
+	name                = "terraform-demo-vpc-%[2]s"
+	datacenter_id       = %[1]q
+	cidr                = "10.%[3]d.0.0/16"
+	acknowledge_overlap = true
+}
+
+resource "gpcn_vpc_subnet" "vm_subnet" {
+	vpc_id = gpcn_vpc.vm_vpc.id
+	name   = "terraform-demo-subnet-%[2]s"
+	cidr   = "10.%[3]d.1.0/24"
+}
+
+resource "gpcn_l2_segment" "test" {
+	name          = %[4]q
+	datacenter_id = %[1]q
+}
+
+resource "gpcn_ssh_key" "vm_key" {
+	name       = "vm-l2-key-%[2]s"
+	public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl terraform-acc-test"
+}
+
+resource "gpcn_virtualmachine" "test" {
+	name          = %[5]q
+	datacenter_id = %[1]q
+
+	size_id  = data.gpcn_virtualmachine_sizes.vm_size.sizes[0].id
+	image_id = data.gpcn_virtualmachine_images.vm_image.images[0].id
+
+	allocate_public_ip = false
+	subnet_id          = gpcn_vpc_subnet.vm_subnet.id
+	l2_segment_ids     = %[6]s
+	initial_auth = {
+		ssh_key_id = gpcn_ssh_key.vm_key.id
+	}
+}
+`, datacenterID, rName, vpcOctet, segmentName, vmName, segmentIds)
+	}
+
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() {
+			if datacenterID == "" {
+				t.Skipf("%s is not set: name an L2-capable datacenter", l2SegmentTestDatacenterEnvVar)
+			}
+		},
+		ProtoV6ProviderFactories: testProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: config("[gpcn_l2_segment.test.id]"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(gpcnVirtualMachineTest, "l2_segment_ids.#", "1"),
+					resource.TestCheckTypeSetElemAttrPair(gpcnVirtualMachineTest, "l2_segment_ids.*", gpcnL2SegmentTest, "id"),
+					resource.TestCheckTypeSetElemNestedAttrs(gpcnVirtualMachineTest, "network_interfaces.*", map[string]string{"world": "l2"}),
+				),
+			},
+			{
+				Config: config("[]"),
+				Check:  resource.TestCheckResourceAttr(gpcnVirtualMachineTest, "l2_segment_ids.#", "0"),
 			},
 		},
 	})

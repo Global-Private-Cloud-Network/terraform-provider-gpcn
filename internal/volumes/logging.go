@@ -26,6 +26,10 @@ const (
 	LogLongPollingCompletedUpdateVolume  = "Long polling completed for Update GPCN Volume - proceeding to GetVolume"
 	LogSuccessfullyRetrievedVolumeUpdate = "Successfully retrieved GPCN Volume - Update"
 
+	// Skip messages for work the volume already carries
+	LogVolumeAlreadyHasTheSizeSkippingResize = "Volume ID %s already has the planned size, skipping the resize"
+	LogVolumeAlreadyAttachedSkippingAttach   = "Volume ID %s is already attached to Virtual Machine ID %s, skipping the attach"
+
 	// MoveVolume messages
 	LogStartingMoveVolumeWithID      = "Starting MoveVolume for volume ID %s"
 	LogSuccessfullyMovedVolumeWithID = "Successfully moved volume with ID %s to another resource group"

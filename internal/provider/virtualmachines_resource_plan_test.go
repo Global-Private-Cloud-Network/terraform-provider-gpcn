@@ -199,6 +199,7 @@ func vmPlanTestNetworkInterfacesBody(birthSubnetID string) map[string]any {
 			"vpcName":          "prod",
 			"l2SegmentId":      nil,
 			"l2SegmentName":    nil,
+			"operationState":   "attached",
 		}},
 	}
 }
@@ -912,6 +913,7 @@ func vmSegmentPlanTestNetworkInterfacesBody(birthSubnetID string, attached []vmS
 		"vpcName":          "prod",
 		"l2SegmentId":      nil,
 		"l2SegmentName":    nil,
+		"operationState":   "attached",
 	})
 	for index, nic := range attached {
 		rows = append(rows, map[string]any{
@@ -934,6 +936,7 @@ func vmSegmentPlanTestNetworkInterfacesBody(birthSubnetID string, attached []vmS
 			"vpcName":          nil,
 			"l2SegmentId":      nic.segmentID,
 			"l2SegmentName":    "name of " + nic.segmentID,
+			"operationState":   "attached",
 		})
 	}
 	return map[string]any{"success": true, "message": "ok", "data": rows}
@@ -1530,16 +1533,18 @@ func vmStopDecisionDetail(skuId string) *virtualmachines.ReadVirtualMachinesResp
 func vmStopDecisionInterfaces(segmentIds ...string) []networks.ReadVirtualMachineNetworkDataResponseTF {
 	interfaces := make([]networks.ReadVirtualMachineNetworkDataResponseTF, 0, 1+len(segmentIds))
 	interfaces = append(interfaces, networks.ReadVirtualMachineNetworkDataResponseTF{
-		ID:        types.StringValue("nic-1"),
-		IsPrimary: types.BoolValue(true),
-		World:     types.StringValue(networks.NicWorldVpc),
+		ID:             types.StringValue("nic-1"),
+		IsPrimary:      types.BoolValue(true),
+		World:          types.StringValue(networks.NicWorldVpc),
+		OperationState: networks.NicOperationAttached,
 	})
 	for index, segmentId := range segmentIds {
 		interfaces = append(interfaces, networks.ReadVirtualMachineNetworkDataResponseTF{
-			ID:          types.StringValue(fmt.Sprintf("nic-%d", index+2)),
-			IsPrimary:   types.BoolValue(false),
-			World:       types.StringValue(networks.NicWorldL2),
-			L2SegmentID: types.StringValue(segmentId),
+			ID:             types.StringValue(fmt.Sprintf("nic-%d", index+2)),
+			IsPrimary:      types.BoolValue(false),
+			World:          types.StringValue(networks.NicWorldL2),
+			L2SegmentID:    types.StringValue(segmentId),
+			OperationState: networks.NicOperationAttached,
 		})
 	}
 
@@ -1596,6 +1601,71 @@ func TestVirtualMachineStopDecisionStopsForAResize(t *testing.T) {
 
 	if !determineIfVMNeedsStopped(state, plan, live, vmStopDecisionInterfaces()) {
 		t.Error("Expected a stop for a SKU the machine lacks")
+	}
+}
+
+// During a resize the machine shows the target SKU before the resize runs. A job
+// that holds the machine leaves the resize outstanding.
+func TestVirtualMachineStopDecisionStopsForAResizeThatAJobHolds(t *testing.T) {
+	state := vmStopDecisionModel(false, vmPlanTestSizeID)
+	plan := vmStopDecisionModel(false, vmPlanTestSizeID2)
+
+	live := vmStopDecisionDetail(vmPlanTestSizeID2)
+	live.Data.Status = virtualmachines.VMStatusResizing.String()
+	live.Data.HeldBy = &client.HeldBy{JobID: "job-9"}
+
+	if !determineIfVMNeedsStopped(state, plan, live, vmStopDecisionInterfaces()) {
+		t.Error("Expected a stop for a resize that a job still holds")
+	}
+}
+
+// An interface that failed to attach stays listed. Its segment still needs an attach.
+func TestVirtualMachineStopDecisionStopsForASegmentWhoseInterfaceFailed(t *testing.T) {
+	state := vmStopDecisionModel(false, vmPlanTestSizeID, vmPlanTestSegmentID)
+	plan := vmStopDecisionModel(false, vmPlanTestSizeID, vmPlanTestSegmentID, vmPlanTestSegmentID2)
+
+	live := vmStopDecisionDetail(vmPlanTestSizeID)
+	liveInterfaces := vmStopDecisionInterfaces(vmPlanTestSegmentID, vmPlanTestSegmentID2)
+	liveInterfaces[2].OperationState = networks.NicOperationFailed
+
+	if !determineIfVMNeedsStopped(state, plan, live, liveInterfaces) {
+		t.Error("Expected a stop for a segment whose interface failed to attach")
+	}
+}
+
+// GPCN refuses the detach of an interface while a machine without network hotplug runs,
+// whatever the state of the interface. Only a removed segment with no interface left
+// needs no stop.
+func TestVirtualMachineStopDecisionStopsForARemovedSegmentInAnyState(t *testing.T) {
+	cases := []struct {
+		name           string
+		operationState string
+		interfaceLeft  bool
+		wantStop       bool
+	}{
+		{name: "attached", operationState: networks.NicOperationAttached, interfaceLeft: true, wantStop: true},
+		{name: "failed", operationState: networks.NicOperationFailed, interfaceLeft: true, wantStop: true},
+		{name: "detaching", operationState: "detaching", interfaceLeft: true, wantStop: true},
+		{name: "attaching", operationState: "attaching", interfaceLeft: true, wantStop: true},
+		{name: "no interface left", interfaceLeft: false, wantStop: false},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			state := vmStopDecisionModel(false, vmPlanTestSizeID, vmPlanTestSegmentID, vmPlanTestSegmentID2)
+			plan := vmStopDecisionModel(false, vmPlanTestSizeID, vmPlanTestSegmentID)
+
+			live := vmStopDecisionDetail(vmPlanTestSizeID)
+			liveInterfaces := vmStopDecisionInterfaces(vmPlanTestSegmentID)
+			if testCase.interfaceLeft {
+				liveInterfaces = vmStopDecisionInterfaces(vmPlanTestSegmentID, vmPlanTestSegmentID2)
+				liveInterfaces[2].OperationState = testCase.operationState
+			}
+
+			if got := determineIfVMNeedsStopped(state, plan, live, liveInterfaces); got != testCase.wantStop {
+				t.Errorf("Expected stop %t for a removed segment, got %t", testCase.wantStop, got)
+			}
+		})
 	}
 }
 
