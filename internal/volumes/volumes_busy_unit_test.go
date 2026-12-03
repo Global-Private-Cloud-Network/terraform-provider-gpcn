@@ -208,15 +208,40 @@ func TestAddVolumeToVirtualMachineReportsAVolumeInError(t *testing.T) {
 	}
 }
 
+// volumeInStatuses answers each volume read with the next status of the list, on
+// machine.
+func volumeInStatuses(machine any, statuses ...string) http.HandlerFunc {
+	reads := 0
+	return func(w http.ResponseWriter, _ *http.Request) {
+		status := statuses[min(reads, len(statuses)-1)]
+		reads++
+		testutil.WriteJSONResponse(w, map[string]any{"success": true, "data": map[string]any{"id": "vol-1", "virtualMachineId": machine, "status": status}})
+	}
+}
+
+// An attaching volume does not read attached, so the attach sends. A job holds an
+// attaching volume, so GPCN answers that send busy.
 func TestAddVolumeToVirtualMachineSendsWhileTheVolumeIsAttaching(t *testing.T) {
-	gpcnClient, events := attachOnce(t, map[string]any{"id": "vol-1", "virtualMachineId": nil, "status": "attaching"})
+	gpcnClient, recorded := setupBusyOnce(t, http.MethodPut, BASE_URL_V1+"vol-1/attach", acceptOwnJob, volumeInStatuses(nil, "attaching"))
 
 	if err := AddVolumeToVirtualMachine(gpcnClient, context.Background(), "vm-1", "vol-1"); err != nil {
 		t.Fatalf("AddVolumeToVirtualMachine = %v, want nil", err)
 	}
-	want := []string{"GET " + BASE_URL_V1 + "vol-1", "PUT " + BASE_URL_V1 + "vol-1/attach", "POST " + client.JOBS_BASE_URL_V1}
-	if !slices.Equal(*events, want) {
-		t.Errorf("events = %q, want %q", *events, want)
+	read := "GET " + BASE_URL_V1 + "vol-1"
+	recorded.check(t, `{"virtualMachineId":"vm-1"}`, read, "send", "poll holder-job", read, "send", "poll own-job")
+}
+
+func TestAddVolumeToVirtualMachineWaitsWhileTheVolumeIsAttachingToTheMachine(t *testing.T) {
+	gpcnClient, recorded := setupBusyOnce(t, http.MethodPut, BASE_URL_V1+"vol-1/attach", acceptOwnJob, volumeInStatuses("vm-1", "attaching", VolumeStatusAttached))
+
+	if err := AddVolumeToVirtualMachine(gpcnClient, context.Background(), "vm-1", "vol-1"); err != nil {
+		t.Fatalf("AddVolumeToVirtualMachine = %v, want nil", err)
+	}
+	recorded.mu.Lock()
+	defer recorded.mu.Unlock()
+	read := "GET " + BASE_URL_V1 + "vol-1"
+	if want := []string{read, "send", "poll holder-job", read}; !slices.Equal(recorded.events, want) {
+		t.Errorf("events = %q, want %q", recorded.events, want)
 	}
 }
 

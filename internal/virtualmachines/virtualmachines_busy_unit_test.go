@@ -213,11 +213,11 @@ func TestUpdateVirtualMachineSizeSendsWhenTheHolderFailed(t *testing.T) {
 	}
 }
 
-// A resize can start between the read and the PUT. The PUT then meets it as the
-// holder, and the next read names it while the machine shows the target SKU.
+// A resize can start between the read and the PUT. The PUT then meets a holder. After
+// that holder ends, the next read names the resize while the machine shows the target SKU.
 func TestUpdateVirtualMachineSizeWaitsForAResizeThatStartsAfterTheRead(t *testing.T) {
 	gpcnClient, recorded := setupBusyOnce(t, http.MethodPut, BASE_URL_V1+"vm-1/size", acceptOwnJob, machineOnSizes(
-		running("sku-1"), machineRow{sku: "sku-2", status: "Resizing", holder: "holder-job"}, running("sku-2")))
+		running("sku-1"), machineRow{sku: "sku-2", status: "Resizing", holder: "resize-job"}, running("sku-2")))
 
 	if err := UpdateVirtualMachineSize(gpcnClient, context.Background(), "vm-1", "sku-2"); err != nil {
 		t.Fatalf("UpdateVirtualMachineSize = %v, want nil", err)
@@ -225,7 +225,7 @@ func TestUpdateVirtualMachineSizeWaitsForAResizeThatStartsAfterTheRead(t *testin
 	recorded.mu.Lock()
 	defer recorded.mu.Unlock()
 	read := "GET " + BASE_URL_V1 + "vm-1"
-	if want := []string{read, "send", "poll holder-job", read, "poll holder-job", read}; !slices.Equal(recorded.events, want) {
+	if want := []string{read, "send", "poll holder-job", read, "poll resize-job", read}; !slices.Equal(recorded.events, want) {
 		t.Errorf("events = %q, want %q", recorded.events, want)
 	}
 }
