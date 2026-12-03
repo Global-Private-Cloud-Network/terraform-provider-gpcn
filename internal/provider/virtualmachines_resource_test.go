@@ -782,6 +782,11 @@ resource "gpcn_l2_segment" "test" {
 	datacenter_id = %[1]q
 }
 
+resource "gpcn_ssh_key" "vm_key" {
+	name       = "vm-l2-key-%[2]s"
+	public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl terraform-acc-test"
+}
+
 resource "gpcn_virtualmachine" "test" {
 	name          = %[5]q
 	datacenter_id = %[1]q
@@ -792,6 +797,9 @@ resource "gpcn_virtualmachine" "test" {
 	allocate_public_ip = false
 	subnet_id          = gpcn_vpc_subnet.vm_subnet.id
 	l2_segment_ids     = %[6]s
+	initial_auth = {
+		ssh_key_id = gpcn_ssh_key.vm_key.id
+	}
 }
 `, datacenterID, rName, vpcOctet, segmentName, vmName, segmentIds)
 	}
