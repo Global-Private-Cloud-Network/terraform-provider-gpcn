@@ -1,4 +1,4 @@
-## 1.8.1 (Unreleased)
+## 1.9.0 (December 4, 2026)
 
 BREAKING CHANGES:
 
