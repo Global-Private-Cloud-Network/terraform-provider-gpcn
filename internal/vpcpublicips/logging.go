@@ -47,4 +47,5 @@ const (
 const (
 	LogPublicIpNotFoundRemovingFromState   = "GPCN VPC public IP no longer exists (released outside of Terraform) - removing it from state"
 	LogAttachmentNotFoundRemovingFromState = "GPCN VPC public IP is no longer attached to a virtual machine (detached outside of Terraform) - removing the attachment from state"
+	LogAttachmentMovedRemovingFromState    = "Public IP %s now serves virtual machine %s instead of %s; removing the attachment from state"
 )

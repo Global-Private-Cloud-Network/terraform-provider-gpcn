@@ -3,12 +3,12 @@
 page_title: "gpcn_vpc_public_ip_attachment Resource - gpcn"
 subcategory: "Networking"
 description: |-
-  Binds an elastic IP address acquired with gpcn_vpc_public_ip to one VPC network interface. Destroying the attachment detaches the address and leaves it held by the VPC, so the address itself survives. GPCN™ allows one elastic address per machine. Requires the API-key permissions vpc:read and vpc-public-ip:update.
+  Binds an elastic IP address acquired with gpcn_vpc_public_ip to one VPC network interface. Destroying the attachment detaches the address and leaves it held by the VPC, so the address itself survives. When the address has moved to another machine outside Terraform, a refresh removes the attachment from state and nothing is detached. GPCN™ allows one elastic address per machine. Requires the API-key permissions vpc:read and vpc-public-ip:update.
 ---
 
 # gpcn_vpc_public_ip_attachment (Resource)
 
-Binds an elastic IP address acquired with gpcn_vpc_public_ip to one VPC network interface. Destroying the attachment detaches the address and leaves it held by the VPC, so the address itself survives. GPCN™ allows one elastic address per machine. Requires the API-key permissions vpc:read and vpc-public-ip:update.
+Binds an elastic IP address acquired with gpcn_vpc_public_ip to one VPC network interface. Destroying the attachment detaches the address and leaves it held by the VPC, so the address itself survives. When the address has moved to another machine outside Terraform, a refresh removes the attachment from state and nothing is detached. GPCN™ allows one elastic address per machine. Requires the API-key permissions vpc:read and vpc-public-ip:update.
 
 ## Example Usage
 

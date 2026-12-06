@@ -1,13 +1,18 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"regexp"
 	"testing"
 
+	"terraform-provider-gpcn/internal/client"
 	"terraform-provider-gpcn/internal/vpcpublicips"
 
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -268,4 +273,138 @@ func TestVPCPublicIpAttachmentResourcePlanDestroyWaitsOutBusyHolder(t *testing.T
 
 	runBusyDestroyPlanTest(t, vpcPublicIpAttachmentPlanTestConfig(proxy.url))
 	proxy.checkSentAgain(t, map[string]string{deleteRequest: ""})
+}
+
+const vpcPublicIpPlanTestOtherVmID = "77777777-7777-7777-7777-777777777777"
+
+// moveAddress rebinds the mock row the way an attach outside Terraform does.
+// A nil machine leaves the address held by its VPC.
+func moveAddress(row *publicIpPlanTestRow, machineID *string) {
+	row.mu.Lock()
+	defer row.mu.Unlock()
+	row.machineID = machineID
+}
+
+// An address moved to another machine outside Terraform serves that machine
+// now. The refresh drops the attachment, so the destroy detaches nothing.
+func TestVPCPublicIpAttachmentResourcePlanDropsAttachmentWhenTheAddressMoved(t *testing.T) {
+	t.Parallel()
+	server, row := startVPCPublicIpPlanMockServer(t)
+	row.becomeReady()
+	config := vpcPublicIpAttachmentPlanTestConfig(server.URL)
+	otherMachine := vpcPublicIpPlanTestOtherVmID
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testProtoV6ProviderFactories,
+		CheckDestroy: func(*terraform.State) error {
+			if got := row.detachCallCount(); got != 0 {
+				return fmt.Errorf("expected no detach after the move, got %d", got)
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check:  resource.TestCheckResourceAttr(gpcnVPCPublicIpAttachmentTest, "virtual_machine_id", vpcPublicIpPlanTestVmID),
+			},
+			{
+				PreConfig:          func() { moveAddress(row, &otherMachine) },
+				Config:             config,
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(gpcnVPCPublicIpAttachmentTest, plancheck.ResourceActionCreate),
+					},
+				},
+			},
+		},
+	})
+}
+
+// deleteAttachmentRecordedOn drives Delete directly with state that records
+// the given machine. The plan harness carries no warning assertion.
+func deleteAttachmentRecordedOn(t *testing.T, host, recordedMachineID string) fwresource.DeleteResponse {
+	t.Helper()
+	ctx := context.Background()
+
+	gpcnClient, err := client.NewGpcnClient(client.DefaultConfig(host, "test-key"))
+	if err != nil {
+		t.Fatalf("failed to create GPCN client: %v", err)
+	}
+	attachmentResource := &vpcPublicIpAttachmentResource{client: gpcnClient}
+
+	var schemaResponse fwresource.SchemaResponse
+	attachmentResource.Schema(ctx, fwresource.SchemaRequest{}, &schemaResponse)
+
+	priorState := tfsdk.State{Schema: schemaResponse.Schema}
+	diags := priorState.Set(ctx, vpcpublicips.AttachmentResourceModel{
+		ID:               types.StringValue(vpcPublicIpPlanTestID),
+		VpcID:            types.StringValue(vpcPublicIpPlanTestVpcID),
+		PublicIpID:       types.StringValue(vpcPublicIpPlanTestID),
+		NicID:            types.StringValue(vpcPublicIpPlanTestNicID),
+		VirtualMachineID: types.StringValue(recordedMachineID),
+	})
+	if diags.HasError() {
+		t.Fatalf("failed to build the prior state: %v", diags)
+	}
+
+	deleteResponse := fwresource.DeleteResponse{
+		State: tfsdk.State{Schema: schemaResponse.Schema, Raw: priorState.Raw},
+	}
+	attachmentResource.Delete(ctx, fwresource.DeleteRequest{State: priorState}, &deleteResponse)
+	if deleteResponse.Diagnostics.HasError() {
+		t.Fatalf("Delete reported errors: %v", deleteResponse.Diagnostics.Errors())
+	}
+	return deleteResponse
+}
+
+func TestVPCPublicIpAttachmentDeleteSkipsDetachForAMovedAddress(t *testing.T) {
+	t.Parallel()
+	server, row := startVPCPublicIpPlanMockServer(t)
+	row.becomeReady()
+	otherMachine := vpcPublicIpPlanTestOtherVmID
+	moveAddress(row, &otherMachine)
+
+	deleteResponse := deleteAttachmentRecordedOn(t, server.URL, vpcPublicIpPlanTestVmID)
+
+	if got := row.detachCallCount(); got != 0 {
+		t.Errorf("detach requests = %d, want 0", got)
+	}
+	warnings := deleteResponse.Diagnostics.Warnings()
+	if len(warnings) != 1 {
+		t.Fatalf("warnings = %v, want exactly one", warnings)
+	}
+	if got := warnings[0].Summary(); got != "Public IP not detached" {
+		t.Errorf("summary = %q, want %q", got, "Public IP not detached")
+	}
+	wantDetail := fmt.Sprintf("Public IP %s now serves virtual machine %s instead of %s, so the provider removed the attachment from state without detaching it.",
+		vpcPublicIpPlanTestID, vpcPublicIpPlanTestOtherVmID, vpcPublicIpPlanTestVmID)
+	if got := warnings[0].Detail(); got != wantDetail {
+		t.Errorf("detail = %q, want %q", got, wantDetail)
+	}
+}
+
+func TestVPCPublicIpAttachmentDeleteSkipsDetachForAnAddressServingNoMachine(t *testing.T) {
+	t.Parallel()
+	server, row := startVPCPublicIpPlanMockServer(t)
+	row.becomeReady()
+	moveAddress(row, nil)
+
+	deleteResponse := deleteAttachmentRecordedOn(t, server.URL, vpcPublicIpPlanTestVmID)
+
+	if got := row.detachCallCount(); got != 0 {
+		t.Errorf("detach requests = %d, want 0", got)
+	}
+	warnings := deleteResponse.Diagnostics.Warnings()
+	if len(warnings) != 1 {
+		t.Fatalf("warnings = %v, want exactly one", warnings)
+	}
+	if got := warnings[0].Summary(); got != "Public IP not detached" {
+		t.Errorf("summary = %q, want %q", got, "Public IP not detached")
+	}
+	wantDetail := fmt.Sprintf("Public IP %s serves no virtual machine now, so the provider removed the attachment from state without detaching it.", vpcPublicIpPlanTestID)
+	if got := warnings[0].Detail(); got != wantDetail {
+		t.Errorf("detail = %q, want %q", got, wantDetail)
+	}
 }
