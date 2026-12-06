@@ -1321,3 +1321,46 @@ func TestResendDeleteSendsNothingAfterTheDeadline(t *testing.T) {
 	_, _, err := resendDelete(gpcnClient, ctx, testVpcID, testConnID, time.Now(), passedDeadlineTimeout)
 	assertSentNothingAfterTheDeadline(t, ctx, err, sent)
 }
+
+// The API refused the only POST with a 429, and the cancel came during the
+// backoff. No connection can exist, so Create looks for none.
+func TestCreateVpnConnectionCancelledInA429BackoffHasNoRow(t *testing.T) {
+	t.Parallel()
+	var posts atomic.Int32
+	answered := make(chan struct{}, 1)
+	gpcnClient := apiServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			testutil.LogUnexpectedRequest(t, w, r)
+			return
+		}
+		posts.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		fmt.Fprint(w, `{"message":"slow down"}`)
+		select {
+		case answered <- struct{}{}:
+		default:
+		}
+	})
+	gpcnClient.Config().MaxRetries = 1
+	gpcnClient.Config().InitialRetryDelay = 5 * time.Second
+	gpcnClient.Config().MaxRetryDelay = 10 * time.Second
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		<-answered
+		time.AfterFunc(100*time.Millisecond, cancel)
+	}()
+
+	id, rowMayExist, err := CreateVpnConnection(gpcnClient, ctx, testVpcID, map[string]any{"name": "x"})
+	if id != "" || rowMayExist {
+		t.Errorf("id = %q, rowMayExist = %v, want no ID and no row; error: %v", id, rowMayExist, err)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want it to match context.Canceled", err)
+	}
+	if got := posts.Load(); got != 1 {
+		t.Errorf("POSTs = %d, want 1", got)
+	}
+}

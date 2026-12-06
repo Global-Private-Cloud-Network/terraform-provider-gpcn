@@ -22,7 +22,8 @@ var (
 	// holder job that the batch read does not return.
 	ErrHolderNotVisible = errors.New("the holder job is not visible")
 	// ErrBusyWaitExhausted matches every error that ends a busy wait. The last
-	// send was refused busy, and no send followed.
+	// send was refused busy, and no send followed. A cancel during a 429
+	// backoff ends the same way: the API refused the last send.
 	ErrBusyWaitExhausted = errors.New("the busy wait ran out")
 )
 

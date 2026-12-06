@@ -84,7 +84,7 @@ func CreateVpnGateway(gpcnClient *client.GpcnClient, ctx context.Context, vpcID 
 
 	jobID, err := issueJob(gpcnClient.DoOnce, request)
 	if err != nil {
-		return RowMayExist(err), false, err
+		return RowMayExist(err) && !errors.Is(err, client.ErrBusyWaitExhausted), false, err
 	}
 	tflog.Info(ctx, LogIssuedCreateVpnGatewayJob)
 

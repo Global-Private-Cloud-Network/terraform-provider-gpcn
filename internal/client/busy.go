@@ -82,7 +82,7 @@ func AwaitHolder(gpcnClient *GpcnClient, ctx context.Context, jobID string, star
 }
 
 // BusyWaitEnded marks cause as the end of a busy wait whose last send was
-// refused.
+// refused. DoOnce also uses it for a cancel during a 429 backoff.
 func BusyWaitEnded(cause error) error {
 	return &busyWaitError{cause: cause}
 }

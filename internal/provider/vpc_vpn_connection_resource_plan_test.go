@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1386,8 +1387,13 @@ func TestVpcVpnConnectionResourceUpdateNoteFollowsHowFarItGot(t *testing.T) {
 // vpnConnDirectCall builds the pieces the framework would pass to a CRUD method.
 func vpnConnDirectCall(t *testing.T, host string) (*vpcVpnConnectionResource, tfsdk.State) {
 	t.Helper()
+	return vpnConnDirectCallWithRetries(t, host, 0)
+}
+
+func vpnConnDirectCallWithRetries(t *testing.T, host string, maxRetries int) (*vpcVpnConnectionResource, tfsdk.State) {
+	t.Helper()
 	cfg := client.DefaultConfig(host, "test-key")
-	cfg.MaxRetries = 0
+	cfg.MaxRetries = maxRetries
 	gpcnClient, err := client.NewGpcnClient(cfg)
 	if err != nil {
 		t.Fatalf("failed to create GPCN client: %v", err)
@@ -1942,5 +1948,64 @@ func TestVpcVpnConnectionResourceUpdateEndedHolderCarriesNoNote(t *testing.T) {
 	}
 	if hasNote {
 		t.Errorf("note present = true, want false; diagnostics: %v", resp.Diagnostics)
+	}
+}
+
+// The API refused the PUT with a 429, and the cancel came during the backoff.
+// No PUT was processed, so the update carries no note that it may still apply.
+func TestVpcVpnConnectionResourceUpdateCancelledInA429BackoffCarriesNoNote(t *testing.T) {
+	t.Parallel()
+	var puts atomic.Int32
+	answered := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			testutil.LogUnexpectedRequest(t, w, r)
+			return
+		}
+		puts.Add(1)
+		writeVpnConnPlanTestError(w, http.StatusTooManyRequests, "Rate Limited", "Too many requests.")
+		select {
+		case answered <- struct{}{}:
+		default:
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	r, prior := vpnConnDirectCallWithRetries(t, server.URL, 1)
+	r.client.Config().InitialRetryDelay = 5 * time.Second
+	r.client.Config().MaxRetryDelay = 10 * time.Second
+	priorModel := vpnConnDirectModel(vpnConnPlanTestConnID)
+	if diags := prior.Set(context.Background(), &priorModel); diags.HasError() {
+		t.Fatalf("failed to build state: %v", diags)
+	}
+	plan := tfsdk.Plan{Schema: prior.Schema}
+	planModel := priorModel
+	planModel.Name = types.StringValue("branch-office-2")
+	if diags := plan.Set(context.Background(), &planModel); diags.HasError() {
+		t.Fatalf("failed to build plan: %v", diags)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		<-answered
+		time.AfterFunc(100*time.Millisecond, cancel)
+	}()
+
+	resp := &fwresource.UpdateResponse{State: prior}
+	r.Update(ctx, fwresource.UpdateRequest{
+		Plan: plan, State: prior, Config: tfsdk.Config{Schema: prior.Schema, Raw: plan.Raw},
+	}, resp)
+
+	errs := resp.Diagnostics.Errors()
+	details := make([]string, 0, len(errs))
+	for _, d := range errs {
+		details = append(details, d.Detail())
+	}
+	if want := []string{"context canceled"}; !slices.Equal(details, want) {
+		t.Errorf("details = %q, want %q", details, want)
+	}
+	if got := puts.Load(); got != 1 {
+		t.Errorf("PUTs = %d, want 1", got)
 	}
 }

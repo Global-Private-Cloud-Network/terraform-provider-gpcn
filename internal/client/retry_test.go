@@ -334,3 +334,64 @@ func TestDoWithRetryReturnsTheRateLimitMessageWhenRetriesRunOut(t *testing.T) {
 		t.Errorf("attempts = %d, want 2", got)
 	}
 }
+
+// TestDoOnceCancelledInA429BackoffIsNotTaken proves a cancel during the wait
+// after a 429 ends like a busy wait. The API refused the only request sent.
+func TestDoOnceCancelledInA429BackoffIsNotTaken(t *testing.T) {
+	var attempts atomic.Int32
+	answered := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"message":"slow down"}`))
+		signal(answered)
+	}))
+	t.Cleanup(server.Close)
+
+	cfg := client.DefaultConfig(server.URL, "test-key")
+	cfg.MaxRetries = 1
+	cfg.InitialRetryDelay = 5 * time.Second
+	cfg.MaxRetryDelay = 10 * time.Second
+	gpcnClient, err := client.NewGpcnClient(cfg)
+	if err != nil {
+		t.Fatalf("failed to create client: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/test", nil)
+	if err != nil {
+		t.Fatalf("failed to create request: %v", err)
+	}
+
+	var cancelledAt atomic.Int64
+	go func() {
+		<-answered
+		time.AfterFunc(100*time.Millisecond, func() {
+			cancelledAt.Store(time.Now().UnixNano())
+			cancel()
+		})
+	}()
+	resp, err := gpcnClient.DoOnce(req)
+	returnedAt := time.Now()
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("expected the cancel to end the backoff, got a response")
+	}
+
+	if !errors.Is(err, client.ErrBusyWaitExhausted) {
+		t.Errorf("error = %v, want it to match ErrBusyWaitExhausted", err)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want it to match context.Canceled", err)
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Errorf("attempts = %d, want 1", got)
+	}
+	if cancelledAt.Load() == 0 {
+		t.Fatal("DoOnce returned before the cancel")
+	}
+	if waited := returnedAt.Sub(time.Unix(0, cancelledAt.Load())); waited >= time.Second {
+		t.Errorf("DoOnce returned %s after the cancel, want under 1s", waited)
+	}
+}

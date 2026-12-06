@@ -210,7 +210,8 @@ func (c *GpcnClient) Config() *Config {
 // DoOnce sends the request through the same transport as DoWithRetry, and
 // sends it again only after a 429. A 429 means the API did not process the
 // request. Use it for a POST that creates a row: a retry after a 5xx answer or
-// a lost answer creates the row twice.
+// a lost answer creates the row twice. A cancel during a 429 backoff ends like
+// a busy wait: the last send was refused, and none followed.
 func (c *GpcnClient) DoOnce(req *http.Request) (*http.Response, error) {
 	delay := c.config.InitialRetryDelay
 
@@ -238,7 +239,7 @@ func (c *GpcnClient) DoOnce(req *http.Request) (*http.Response, error) {
 
 		select {
 		case <-req.Context().Done():
-			return nil, req.Context().Err()
+			return nil, BusyWaitEnded(req.Context().Err())
 		case <-time.After(c.retryWait(delay, httpErr)):
 		}
 		delay = min(delay*2, c.config.MaxRetryDelay)

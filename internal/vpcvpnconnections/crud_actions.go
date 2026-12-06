@@ -98,7 +98,7 @@ func CreateVpnConnection(gpcnClient *client.GpcnClient, ctx context.Context, vpc
 
 	raw, err := sendAccepted(gpcnClient.DoOnce, request)
 	if err != nil {
-		return "", vpcvpngateways.RowMayExist(err), err
+		return "", vpcvpngateways.RowMayExist(err) && !errors.Is(err, client.ErrBusyWaitExhausted), err
 	}
 	var accepted client.JobStatusSingularResponse
 	if err := json.Unmarshal(raw, &accepted); err != nil {
