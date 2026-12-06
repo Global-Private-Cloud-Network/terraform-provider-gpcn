@@ -2804,6 +2804,32 @@ func TestUpdatePublicIPIfChangedNamesTheAddressWhenTheReleaseAfterDetachFails(t 
 	}
 }
 
+// A held address moved to another machine outside Terraform is not this machine's to
+// detach. The primary interface names the address the machine carries now.
+func TestUpdatePublicIPSkipsDetachOfAnAddressTheMachineNoLongerCarries(t *testing.T) {
+	const vmID = "vm-held-address-moved"
+	const heldID = "ip-held-1"
+	const carriedID = "ip-carried-elsewhere"
+
+	server, gpcnClient, verbs := publicIpMockServer(t, carriedID, testPublicIpAcquiredID)
+	defer server.Close()
+
+	state := createTestVMModel("test-vm", testVMImage, false)
+	state.PublicIpId = types.StringValue(heldID)
+	plan := createTestVMModel("test-vm", testVMImage, false)
+
+	_, diags := UpdatePublicIPIfChanged(gpcnClient, context.Background(), vmID, state, plan)
+	if diags.HasError() {
+		t.Fatalf("Expected no error diagnostic, got %v", diags.Errors())
+	}
+	if slices.Contains(*verbs, "detach "+heldID) {
+		t.Errorf("Expected no detach of %s, got %v", heldID, *verbs)
+	}
+	if len(*verbs) != 0 {
+		t.Errorf("Expected no address verb, got %v", *verbs)
+	}
+}
+
 // An orphaned address costs money and hides from Terraform. The release pins the
 // sentences that tell the operator where it is.
 func TestPublicIpOrphanDetailBytes(t *testing.T) {
