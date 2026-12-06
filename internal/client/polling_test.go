@@ -611,4 +611,8 @@ func TestPerformLongPollingJobReadNotFoundIsNotResourceNotFound(t *testing.T) {
 	if client.IsNotFound(err) {
 		t.Errorf("IsNotFound(%v) = true, want false", err)
 	}
+	want := "polling for job " + pollTestJobID + " failed: job status request failed: HTTP 404: Route not found"
+	if err.Error() != want {
+		t.Errorf("error text = %q, want %q", err.Error(), want)
+	}
 }
