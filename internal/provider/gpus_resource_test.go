@@ -3,9 +3,11 @@ package provider
 import (
 	"context"
 	"fmt"
+	"os"
 	"regexp"
 	"testing"
 
+	"terraform-provider-gpcn/internal/client"
 	"terraform-provider-gpcn/internal/gpu"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -19,6 +21,8 @@ import (
 )
 
 var gpcnGPUTest = "gpcn_gpu.test"
+
+const gpuTestDatacenterEnvVar = "GPCN_TEST_GPU_DATACENTER_ID"
 
 // gpuCreateRefusalError matches every diagnostic a create refusal can render:
 // the summary, and the two details CheckInventory returns.
@@ -338,8 +342,31 @@ func TestGPUResourceNoAvailability(t *testing.T) {
 	})
 }
 
+// The test reads the SKU once, before it builds the config. Every step then
+// uses the same literal, whatever the inventory reports later.
 func TestGPUResourceSkuCode(t *testing.T) {
 	t.Parallel()
+	if os.Getenv(resource.EnvTfAcc) == "" {
+		t.Skip("acceptance test; set TF_ACC")
+	}
+	datacenterID := os.Getenv(gpuTestDatacenterEnvVar)
+	if datacenterID == "" {
+		t.Skip(gpuTestDatacenterEnvVar + " is not set")
+	}
+
+	gpcnClient, err := client.NewGpcnClient(client.DefaultConfig(os.Getenv("GPCN_HOST"), os.Getenv("GPCN_API_KEY")))
+	if err != nil {
+		t.Fatalf("failed to create GPCN client: %v", err)
+	}
+	inventory, err := gpu.FetchInventory(gpcnClient, t.Context(), datacenterID, "nvidia-rtx_a6000-series", "", 1)
+	if err != nil {
+		t.Skipf("cannot read the GPU inventory of data center %s: %v", datacenterID, err)
+	}
+	if len(inventory) == 0 {
+		t.Skipf("data center %s has no RTX A6000 capacity for one GPU", datacenterID)
+	}
+	skuCode := inventory[0].SkuCode
+
 	rName := acctest.RandString(8)
 	gpuName := fmt.Sprintf("gpu-sku-%s", rName)
 	gpuNameUpdated := fmt.Sprintf("gpu-sku-updated-%s", rName)
@@ -347,42 +374,35 @@ func TestGPUResourceSkuCode(t *testing.T) {
 
 	config := func(name string) string {
 		return providerConfig + fmt.Sprintf(`
-			data "gpcn_datacenters" "central_us" {
-				country_name = "United States"
-				region_name  = "central"
-				name         = "Kansas"
-				gpu_enabled  = true
-			}
-
 			data "gpcn_gpu_inventory" "a6000" {
-				datacenter_id = data.gpcn_datacenters.central_us.datacenters[0].id
+				datacenter_id = %[1]q
 				series_code   = "nvidia-rtx_a6000-series"
 				gpu_count     = 1
 			}
 
 			resource "gpcn_ssh_key" "test" {
-				name       = "%s"
+				name       = %[2]q
 				public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl terraform-acc-test"
 			}
 
 			resource "gpcn_gpu" "test" {
-				name          = "%s"
-				datacenter_id = data.gpcn_datacenters.central_us.datacenters[0].id
+				name          = %[3]q
+				datacenter_id = %[1]q
 				series_code   = "nvidia-rtx_a6000-series"
 				gpu_count     = 1
-				sku_code      = data.gpcn_gpu_inventory.a6000.inventory[0].sku_code
+				sku_code      = %[4]q
 				image_name    = "ubuntu-22.04"
 				initial_auth = {
 					ssh_key_id = gpcn_ssh_key.test.id
 				}
 			}
-			`, sshKeyName, name)
+			`, datacenterID, sshKeyName, name, skuCode)
 	}
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
-			// Look up a sku_code from the inventory data source, then create from it
+			// Create from the SKU chosen before the config
 			{
 				Config: config(gpuName),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
@@ -393,7 +413,7 @@ func TestGPUResourceSkuCode(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet("data.gpcn_gpu_inventory.a6000", "inventory.0.sku_code"),
 					resource.TestCheckResourceAttrSet(gpcnGPUTest, "id"),
-					resource.TestCheckResourceAttrSet(gpcnGPUTest, "sku_code"),
+					resource.TestCheckResourceAttr(gpcnGPUTest, "sku_code", skuCode),
 					// The read back-fills the series and count the SKU resolves to
 					resource.TestCheckResourceAttr(gpcnGPUTest, "series_code", "nvidia-rtx_a6000-series"),
 					resource.TestCheckResourceAttr(gpcnGPUTest, "gpu_count", "1"),
