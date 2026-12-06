@@ -3268,3 +3268,42 @@ func TestGetVirtualMachineReadsBooleanNetworkHotplug(t *testing.T) {
 		t.Errorf("Expected network_hotplug true, got %s", model.NetworkHotplug)
 	}
 }
+
+// A release that follows a failed detach frees the interface as a detach does. The
+// update then goes on and attaches the held address the plan names.
+func TestUpdatePublicIPContinuesAfterAReleaseThatFollowedAFailedDetach(t *testing.T) {
+	const vmID = "vm-release-after-failed-detach-continues"
+	const heldID = "ip-held-1"
+
+	server, gpcnClient, verbs := publicIpUpdateMockServer(t, testPublicIpAcquiredID, testPublicIpJobDetach)
+	defer server.Close()
+
+	state := createTestVMModel("test-vm", testVMImage, true)
+	plan := createTestVMModel("test-vm", testVMImage, false)
+	plan.PublicIpId = types.StringValue(heldID)
+
+	_, diags := UpdatePublicIPIfChanged(gpcnClient, context.Background(), vmID, state, plan)
+	if diags.HasError() {
+		t.Fatalf("Expected no error diagnostic, got %v", diags.Errors())
+	}
+	want := []string{
+		"detach " + testPublicIpAcquiredID,
+		"release " + testPublicIpAcquiredID,
+		"attach " + heldID,
+	}
+	if !slices.Equal(*verbs, want) {
+		t.Errorf("Expected %v, got %v", want, *verbs)
+	}
+	warnings := diags.Warnings()
+	if len(warnings) != 1 {
+		t.Fatalf("Expected exactly one warning, got %v", warnings)
+	}
+	if summary := warnings[0].Summary(); summary != "Public IP released without a finished detach" {
+		t.Errorf("Expected 'Public IP released without a finished detach', got '%s'", summary)
+	}
+	wantDetail := "the detach of public IP " + testPublicIpAcquiredID + " from virtual machine " + vmID +
+		" did not finish (" + testPublicIpDetachFailure + "), so the provider released the address directly."
+	if detail := warnings[0].Detail(); detail != wantDetail {
+		t.Errorf("Expected '%s', got '%s'", wantDetail, detail)
+	}
+}
