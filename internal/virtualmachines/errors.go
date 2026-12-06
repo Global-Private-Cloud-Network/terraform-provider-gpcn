@@ -29,6 +29,7 @@ const (
 const (
 	WarnSummaryRemovingNetworkInterfaceFailed = "Removing network interface failed"
 	WarnSummaryParkedReleaseFellBack          = "Could not tell which network the virtual machine is on"
+	WarnSummaryPublicIpReleasedWithoutDetach  = "Public IP released without a finished detach"
 )
 
 // Error detail message templates
@@ -76,9 +77,11 @@ const (
 // provider gives that address back, and the report says so. Only a release that fails
 // too leaves one to find. No attribute records that address, so the report is the only
 // place the operator reads its id. One phrase remains below, and it names the release
-// that failed after a successful detach.
+// that failed after a successful detach. A failed detach is followed by a release too,
+// and the report names the address when both fail.
 const (
 	ErrDetailPublicIpOrphaned                  = "public IP %s was acquired for virtual machine %s but %s: %s. Release it in the portal or import it as gpcn_vpc_public_ip."
+	ErrDetailPublicIpDetachAndReleaseFailed    = "public IP %s of virtual machine %s was neither detached (%s) nor released (%s). Run the apply again, or release the address in the portal."
 	ErrDetailPublicIpAttachFailedReleased      = "public IP %s was acquired for virtual machine %s but attaching it failed: %s; the address was released."
 	ErrDetailPublicIpAttachFailedReleaseFailed = "public IP %s was acquired for virtual machine %s but attaching it failed: %s; releasing it failed too: %s. Release it in the portal or import it as gpcn_vpc_public_ip."
 	ErrPhrasePublicIpReleaseFailed             = "releasing it failed"
@@ -101,6 +104,7 @@ const (
 	WarnDetailRemovingNetworkInterfaceWithIDFailed = "Removing the network interface with ID '%s' failed"
 	WarnDetailParkedReleaseFellBack                = "The provider could not read which network the primary interface of virtual machine %s is on (%s), so the delete asks GPCN™ to release the elastic IP because allocate_public_ip is true"
 	ReasonNoPrimaryInterface                       = "no interface is marked primary"
+	WarnDetailPublicIpReleasedWithoutDetach        = "the detach of public IP %s from virtual machine %s did not finish (%s), so the provider released the address directly."
 )
 
 // Polling constants

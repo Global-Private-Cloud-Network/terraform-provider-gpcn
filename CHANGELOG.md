@@ -9,6 +9,7 @@ BUG FIXES:
 - **Provider**: a destroy no longer drops a resource from state when the read of its own delete job answers 404. The destroy reports the error and the resource stays in state.
 - **Elastic IP Attachment**: a refresh removes an attachment whose address now serves another machine, and a destroy no longer detaches an address from a machine it has moved to.
 - **Virtual Machine**: an update that gives up `public_ip_id` no longer detaches the address when the machine no longer carries it.
+- **Virtual Machine**: turning off `allocate_public_ip` releases the address even when its detach fails or times out. When the release fails too, the error names the address.
 
 ## 1.9.0 (December 4, 2026)
 

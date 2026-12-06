@@ -2388,6 +2388,9 @@ const (
 	// An attach of an address the acquire did not name issues this job instead. A test
 	// can then refuse the held attach alone.
 	testPublicIpJobHeldAttach = "job-attach-held"
+	// The texts the failed detach job and the refused release produce.
+	testPublicIpDetachFailure  = `Detach GPCN VPC Public IP polling failed: job job-detach for action "Detach GPCN VPC Public IP": job operation failed, please check parameters and retry operation: job-detach refused`
+	testPublicIpReleaseRefusal = "maximum retry attempts exceeded: HTTP 500 (Internal Error): Public IP release is temporarily unavailable"
 )
 
 // publicIpPrimaryInterfaceBody reports one primary VPC interface. An empty carriedID
@@ -2440,11 +2443,29 @@ func publicIpUpdateMockServer(t *testing.T, carriedID string, failedJobs ...stri
 // before it inserted the row.
 func publicIpMockServer(t *testing.T, carriedID, acquiredID string, failedJobs ...string) (*httptest.Server, *client.GpcnClient, *[]string) {
 	t.Helper()
+	return publicIpMockServerOn(t, testutil.SetupMockServerWithGpcnClient, false, carriedID, acquiredID, failedJobs...)
+}
+
+// publicIpReleaseRefusedMockServer answers every release with a 500. The refusal
+// becomes an error only through the real transport.
+func publicIpReleaseRefusedMockServer(t *testing.T, carriedID string, failedJobs ...string) (*httptest.Server, *client.GpcnClient, *[]string) {
+	t.Helper()
+	return publicIpMockServerOn(t, testutil.SetupMockServerWithRealTransport, true, carriedID, testPublicIpAcquiredID, failedJobs...)
+}
+
+func publicIpMockServerOn(
+	t *testing.T,
+	setup func(testutil.MockServerConfig) (*httptest.Server, *client.GpcnClient),
+	refuseRelease bool,
+	carriedID, acquiredID string,
+	failedJobs ...string,
+) (*httptest.Server, *client.GpcnClient, *[]string) {
+	t.Helper()
 
 	addressesPath := "/v1/resource/vpcs/" + testPublicIpVpcID + "/public-ips"
 	verbs := []string{}
 
-	server, gpcnClient := testutil.SetupMockServerWithGpcnClient(testutil.MockServerConfig{
+	server, gpcnClient := setup(testutil.MockServerConfig{
 		T: t,
 		Handler: func(w http.ResponseWriter, r *http.Request) {
 			switch {
@@ -2470,6 +2491,15 @@ func publicIpMockServer(t *testing.T, carriedID, acquiredID string, failedJobs .
 				testutil.HandleCreateJobResponse(w, testPublicIpJobDetach)
 			case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, addressesPath+"/"):
 				verbs = append(verbs, "release "+strings.TrimPrefix(r.URL.Path, addressesPath+"/"))
+				if refuseRelease {
+					w.WriteHeader(http.StatusInternalServerError)
+					testutil.WriteJSONResponse(w, map[string]any{
+						"success": false,
+						"message": "Public IP release is temporarily unavailable",
+						"error":   map[string]any{"code": "Internal Error", "statusCode": 500, "details": nil},
+					})
+					return
+				}
 				testutil.HandleCreateJobResponse(w, testPublicIpJobRelease)
 			case r.Method == http.MethodPost && r.URL.Path == "/v1/resource/jobs/":
 				writePublicIpJobStatus(w, r, failedJobs)
@@ -2827,6 +2857,70 @@ func TestUpdatePublicIPSkipsDetachOfAnAddressTheMachineNoLongerCarries(t *testin
 	}
 	if len(*verbs) != 0 {
 		t.Errorf("Expected no address verb, got %v", *verbs)
+	}
+}
+
+// A detach that fails can still leave the address bound. GPCN releases an attached
+// address, so the release gives it back and the update goes on with a warning.
+func TestUpdatePublicIPReleasesAfterAFailedDetach(t *testing.T) {
+	const vmID = "vm-detach-fails"
+
+	server, gpcnClient, verbs := publicIpUpdateMockServer(t, testPublicIpAcquiredID, testPublicIpJobDetach)
+	defer server.Close()
+
+	state := createTestVMModel("test-vm", testVMImage, true)
+	plan := createTestVMModel("test-vm", testVMImage, false)
+
+	_, diags := UpdatePublicIPIfChanged(gpcnClient, context.Background(), vmID, state, plan)
+	if diags.HasError() {
+		t.Fatalf("Expected no error diagnostic, got %v", diags.Errors())
+	}
+	want := []string{"detach " + testPublicIpAcquiredID, "release " + testPublicIpAcquiredID}
+	if !slices.Equal(*verbs, want) {
+		t.Errorf("Expected %v, got %v", want, *verbs)
+	}
+	warnings := diags.Warnings()
+	if len(warnings) != 1 {
+		t.Fatalf("Expected exactly one warning, got %v", warnings)
+	}
+	if summary := warnings[0].Summary(); summary != "Public IP released without a finished detach" {
+		t.Errorf("Expected 'Public IP released without a finished detach', got '%s'", summary)
+	}
+	wantDetail := "the detach of public IP " + testPublicIpAcquiredID + " from virtual machine " + vmID +
+		" did not finish (" + testPublicIpDetachFailure + "), so the provider released the address directly."
+	if detail := warnings[0].Detail(); detail != wantDetail {
+		t.Errorf("Expected '%s', got '%s'", wantDetail, detail)
+	}
+}
+
+// A release that fails after a failed detach leaves the address with the machine or in
+// holdings. The diagnostic names it, because no attribute records it.
+func TestUpdatePublicIPNamesTheAddressWhenDetachAndReleaseFail(t *testing.T) {
+	const vmID = "vm-detach-and-release-fail"
+
+	server, gpcnClient, verbs := publicIpReleaseRefusedMockServer(t, testPublicIpAcquiredID, testPublicIpJobDetach)
+	defer server.Close()
+
+	state := createTestVMModel("test-vm", testVMImage, true)
+	plan := createTestVMModel("test-vm", testVMImage, false)
+
+	_, diags := UpdatePublicIPIfChanged(gpcnClient, context.Background(), vmID, state, plan)
+	errs := diags.Errors()
+	if len(errs) != 1 {
+		t.Fatalf("Expected exactly one error, got %v", errs)
+	}
+	if summary := errs[0].Summary(); summary != ErrSummaryUnableToUpdatePublicIPConfiguration {
+		t.Errorf("Expected '%s', got '%s'", ErrSummaryUnableToUpdatePublicIPConfiguration, summary)
+	}
+	wantDetail := "public IP " + testPublicIpAcquiredID + " of virtual machine " + vmID +
+		" was neither detached (" + testPublicIpDetachFailure + ") nor released (" + testPublicIpReleaseRefusal +
+		"). Run the apply again, or release the address in the portal."
+	if detail := errs[0].Detail(); detail != wantDetail {
+		t.Errorf("Expected '%s', got '%s'", wantDetail, detail)
+	}
+	want := []string{"detach " + testPublicIpAcquiredID, "release " + testPublicIpAcquiredID}
+	if !slices.Equal(*verbs, want) {
+		t.Errorf("Expected %v, got %v", want, *verbs)
 	}
 }
 
