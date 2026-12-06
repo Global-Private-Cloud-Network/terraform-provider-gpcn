@@ -70,7 +70,7 @@ func updateRequestBody(plan, state ResourceModel) map[string]any {
 
 // CreateL2Segment orders a segment and reads it back.
 // CreateL2Segment also returns the segment ID it knows when it fails: the ID
-// the completed job names, else the ID the 202 carried. A row can outlive a
+// the 202 carried, else the ID the completed job names. A row can outlive a
 // failed create, so the caller records that ID and Terraform taints the segment.
 func CreateL2Segment(gpcnClient *client.GpcnClient, ctx context.Context, model ResourceModel) (*readL2SegmentResponse, string, error) {
 	tflog.Info(ctx, LogStartingCreateL2Segment)
@@ -93,7 +93,7 @@ func CreateL2Segment(gpcnClient *client.GpcnClient, ctx context.Context, model R
 	}
 	tflog.Info(ctx, LogIssuedCreateL2SegmentJob)
 
-	// The ID the 202 names, if any. The completed job names it again.
+	// The ID the 202 carried, else the ID the completed job names.
 	segmentID := createResponse.Data.ResourceId
 
 	jobResponse, err := client.PerformLongPolling(gpcnClient, ctx, ActionCreateL2Segment, createResponse.Data.JobID)
@@ -102,12 +102,11 @@ func CreateL2Segment(gpcnClient *client.GpcnClient, ctx context.Context, model R
 	}
 	tflog.Info(ctx, LogLongPollingCompletedCreateL2Segment)
 
-	jobSegmentID, err := client.GetJobResourceID(jobResponse)
-	if err != nil {
-		return nil, segmentID, err
-	}
-	if jobSegmentID != "" {
-		segmentID = jobSegmentID
+	if segmentID == "" {
+		segmentID, err = client.GetJobResourceID(jobResponse)
+		if err != nil {
+			return nil, "", err
+		}
 	}
 	if segmentID == "" {
 		return nil, "", fmt.Errorf("%s", ErrDetailNoSegmentIDInJob)

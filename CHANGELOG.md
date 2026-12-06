@@ -3,6 +3,7 @@
 BUG FIXES:
 
 - **Provider**: the error for a rejected API key no longer says that the key may have run out of requests. GPCN™ answers a key over its hourly limit with 429, which the provider retries.
+- **L2 Segment**: a create reads the new segment back by the ID the API gave when it accepted the request, as the virtual machine, GPU and volume creates do.
 
 ## 1.9.0 (December 4, 2026)
 
