@@ -15,6 +15,15 @@ import (
 	"terraform-provider-gpcn/internal/client"
 )
 
+const rateLimitMessage = "Too many requests. Please try again in 14 minutes."
+
+// rateLimitEnvelope is the body the rate limiter answers a 429 with.
+func rateLimitEnvelope(retryAfterSeconds int) string {
+	return `{"success":false,"error":{"code":"Rate Limited",` +
+		`"message":"` + rateLimitMessage + `",` +
+		`"retryAfter":` + strconv.Itoa(retryAfterSeconds) + `}}`
+}
+
 // retryAfterServer answers 429 with the given retryAfter seconds until the
 // second attempt, which succeeds. The attempt counter proves the retry ran.
 func retryAfterServer(t *testing.T, retryAfterSeconds int) (*httptest.Server, *atomic.Int32) {
@@ -25,9 +34,7 @@ func retryAfterServer(t *testing.T, retryAfterSeconds int) (*httptest.Server, *a
 		if attempts.Add(1) == 1 {
 			w.Header().Set("Retry-After", "840")
 			w.WriteHeader(http.StatusTooManyRequests)
-			_, _ = w.Write([]byte(`{"success":false,"error":{"code":"Rate Limited",` +
-				`"message":"Too many requests. Please try again in 14 minutes.",` +
-				`"retryAfter":` + strconv.Itoa(retryAfterSeconds) + `}}`))
+			_, _ = w.Write([]byte(rateLimitEnvelope(retryAfterSeconds)))
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -286,5 +293,44 @@ func TestDoOnceHonoursRetryAfter(t *testing.T) {
 	}
 	if elapsed >= cfg.InitialRetryDelay {
 		t.Errorf("elapsed = %s, want less than the computed backoff %s", elapsed, cfg.InitialRetryDelay)
+	}
+}
+
+// TestDoWithRetryReturnsTheRateLimitMessageWhenRetriesRunOut proves a key over
+// its request limit ends with the rate limiter's own sentence.
+func TestDoWithRetryReturnsTheRateLimitMessageWhenRetriesRunOut(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts.Add(1)
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(rateLimitEnvelope(1)))
+	}))
+	t.Cleanup(server.Close)
+
+	cfg := client.DefaultConfig(server.URL, "test-key")
+	cfg.MaxRetries = 1
+	cfg.InitialRetryDelay = 10 * time.Millisecond
+	cfg.MaxRetryDelay = 20 * time.Millisecond
+	gpcnClient, err := client.NewGpcnClient(cfg)
+	if err != nil {
+		t.Fatalf("failed to create client: %v", err)
+	}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
+	if err != nil {
+		t.Fatalf("failed to create request: %v", err)
+	}
+
+	resp, err := gpcnClient.DoWithRetry(req)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("expected the 429 error, got a response")
+	}
+	if !strings.Contains(err.Error(), rateLimitMessage) {
+		t.Errorf("error = %q, want it to carry %q", err, rateLimitMessage)
+	}
+	if got := int(attempts.Load()); got != 2 {
+		t.Errorf("attempts = %d, want 2", got)
 	}
 }

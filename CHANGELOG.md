@@ -1,3 +1,9 @@
+## 1.9.1 (Unreleased)
+
+BUG FIXES:
+
+- **Provider**: the error for a rejected API key no longer says that the key may have run out of requests. GPCN™ answers a key over its hourly limit with 429, which the provider retries.
+
 ## 1.9.0 (December 4, 2026)
 
 BREAKING CHANGES:
