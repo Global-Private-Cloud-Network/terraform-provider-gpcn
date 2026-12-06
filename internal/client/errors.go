@@ -25,6 +25,10 @@ var (
 	// send was refused busy, and no send followed. A cancel during a 429
 	// backoff ends the same way: the API refused the last send.
 	ErrBusyWaitExhausted = errors.New("the busy wait ran out")
+	// ErrJobReadFailed matches, through errors.Is, every failed request to the
+	// jobs route. A status in that error belongs to the job read, never to the
+	// resource the job works on, so IsNotFound is false for it.
+	ErrJobReadFailed = errors.New("the job read failed")
 )
 
 // jobCancelledError keeps the stopped-job sentence and matches
@@ -82,6 +86,18 @@ func (e *busyWaitError) Error() string { return e.cause.Error() }
 func (e *busyWaitError) Unwrap() error { return e.cause }
 
 func (e *busyWaitError) Is(target error) bool { return target == ErrBusyWaitExhausted }
+
+// jobReadError keeps the text of the failed job read and matches
+// ErrJobReadFailed.
+type jobReadError struct {
+	cause error
+}
+
+func (e *jobReadError) Error() string { return e.cause.Error() }
+
+func (e *jobReadError) Unwrap() error { return e.cause }
+
+func (e *jobReadError) Is(target error) bool { return target == ErrJobReadFailed }
 
 // Configuration errors
 var (

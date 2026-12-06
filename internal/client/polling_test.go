@@ -576,3 +576,39 @@ func (a *answeredTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	signal(a.answered)
 	return resp, nil
 }
+
+// A 404 from the jobs route belongs to the job read, not to the resource.
+func TestPerformLongPollingJobReadNotFoundIsNotResourceNotFound(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/resource/jobs/" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"success":false,"message":"Route not found"}`))
+	}))
+	t.Cleanup(server.Close)
+
+	cfg := client.DefaultConfig(server.URL, "test-key")
+	cfg.MaxRetries = 0
+	cfg.InitialRetryDelay = 0
+	gpcnClient, err := client.NewGpcnClient(cfg)
+	if err != nil {
+		t.Fatalf("failed to create client: %v", err)
+	}
+
+	_, err = client.PerformLongPollingWithConfig(gpcnClient, t.Context(), pollTestAction, pollTestJobID, fastPollingConfig())
+	if err == nil {
+		t.Fatal("expected an error, got nil")
+	}
+	var httpErr *client.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusNotFound {
+		t.Fatalf("errors.As(*HTTPError) = %v, want status 404 (err = %v)", httpErr, err)
+	}
+	if !errors.Is(err, client.ErrJobReadFailed) {
+		t.Errorf("errors.Is(err, ErrJobReadFailed) = false, want true (err = %v)", err)
+	}
+	if client.IsNotFound(err) {
+		t.Errorf("IsNotFound(%v) = true, want false", err)
+	}
+}

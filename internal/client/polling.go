@@ -247,7 +247,7 @@ func poll(gpcnClient *GpcnClient, ctx context.Context, jobId string) (*JobStatus
 	// Use DoWithRetry to propagate correlation IDs and benefit from retry logic
 	response, err := gpcnClient.DoWithRetry(request)
 	if err != nil {
-		return nil, fmt.Errorf("job status request failed: %w", err)
+		return nil, &jobReadError{cause: fmt.Errorf("job status request failed: %w", err)}
 	}
 	defer func() {
 		if closeErr := response.Body.Close(); closeErr != nil {

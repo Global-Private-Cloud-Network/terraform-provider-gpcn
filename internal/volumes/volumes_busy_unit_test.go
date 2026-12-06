@@ -2,6 +2,7 @@ package volumes
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -365,5 +366,41 @@ func TestUpdateVolumeKeepsItsOwnTimeoutAfterAWait(t *testing.T) {
 
 	if _, err := UpdateVolume(gpcnClient, context.Background(), "vol-1", createTestVolumeModel("vol", "SSD", 200)); err != nil {
 		t.Fatalf("UpdateVolume = %v, want nil", err)
+	}
+}
+
+// A 404 from the read of the delete job says nothing about the volume.
+func TestDeleteVolumeJobReadNotFoundIsAnError(t *testing.T) {
+	_, gpcnClient := testutil.SetupMockServerWithRealTransport(testutil.MockServerConfig{
+		T: t,
+		Handler: func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == BASE_URL_V1+"vol-1":
+				testutil.WriteJSONResponse(w, map[string]any{"success": true, "data": map[string]any{"id": "vol-1"}})
+			case r.Method == http.MethodDelete && r.URL.Path == BASE_URL_V1+"vol-1":
+				testutil.HandleCreateJobResponse(w, "job-delete")
+			case r.Method == http.MethodPost && r.URL.Path == client.JOBS_BASE_URL_V1:
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"success":false,"message":"Route not found"}`))
+			default:
+				testutil.LogUnexpectedRequest(t, w, r)
+			}
+		},
+	})
+
+	err := DeleteVolume(gpcnClient, context.Background(), "vol-1")
+	if err == nil {
+		t.Fatal("DeleteVolume = nil, want an error")
+	}
+	var httpErr *client.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusNotFound {
+		t.Fatalf("errors.As(*HTTPError) = %v, want status 404 (err = %v)", httpErr, err)
+	}
+	if !errors.Is(err, client.ErrJobReadFailed) {
+		t.Errorf("errors.Is(err, ErrJobReadFailed) = false, want true (err = %v)", err)
+	}
+	if client.IsNotFound(err) {
+		t.Errorf("IsNotFound(%v) = true, want false", err)
 	}
 }
