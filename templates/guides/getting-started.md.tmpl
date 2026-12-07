@@ -11,7 +11,7 @@ This guide walks you through your first GPCN™ (Global Private Cloud Network™
 
 By the end you'll have a running VM with an elastic IP. You'll also know how to change it and tear it down.
 
-For a longer walkthrough that also covers volumes and sharing state with colleagues, see [Terraform Provider](https://hub.gpcn.com/how-tos/end-to-end-workflows/terraform-provider) on the GPCN™ Hub.
+For a longer walkthrough that also covers volumes and sharing state with colleagues, see [Getting Started with Terraform](https://hub.gpcn.com/developer-resources/terraform/getting-started) on the GPCN™ Hub.
 
 ## Prerequisites
 
