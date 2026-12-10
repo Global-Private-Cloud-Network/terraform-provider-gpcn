@@ -219,15 +219,19 @@ func UpdatePublicIPIfChanged(gpcnClient *client.GpcnClient, ctx context.Context,
 			)
 		}
 	}
-	// The interface just read names the address it carries. A held address that moved
-	// elsewhere outside Terraform is no longer this machine's to detach.
+	// The detach frees the address on any interface of the machine. A held address that
+	// moved to another machine outside Terraform is no longer this machine's to detach.
 	if heldChanged && !state.PublicIpId.IsNull() {
 		heldID := state.PublicIpId.ValueString()
-		if carriedID.ValueString() == heldID {
+		if slices.ContainsFunc(networkInterfaces, func(inter networks.ReadVirtualMachineNetworkDataResponseTF) bool {
+			return inter.PublicIPID.ValueString() == heldID
+		}) {
 			if err := vpcpublicips.DetachPublicIp(gpcnClient, ctx, vpcID, heldID); err != nil {
 				return AcquiredAddress{}, publicIpFailure(diags, err)
 			}
-			carriedID = types.StringNull()
+			if carriedID.ValueString() == heldID {
+				carriedID = types.StringNull()
+			}
 		} else {
 			tflog.Info(ctx, fmt.Sprintf(LogHeldPublicIpNotCarriedSkippingDetach, heldID, vmID))
 		}

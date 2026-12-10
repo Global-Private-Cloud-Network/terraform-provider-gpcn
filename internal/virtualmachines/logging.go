@@ -46,7 +46,7 @@ const (
 	LogPerformingVirtualMachineResize               = "Performing Virtual Machine resize"
 	LogVirtualMachineAlreadyCarriesTheSize          = "The Virtual Machine already carries the planned size, skipping the resize"
 	LogDetachingFailedSegmentInterface              = "Interface %s on L2 segment %s failed to attach, detaching it before the attach"
-	LogHeldPublicIpNotCarriedSkippingDetach         = "Public IP %s is not on the primary interface of virtual machine %s; skipping its detach"
+	LogHeldPublicIpNotCarriedSkippingDetach         = "Public IP %s is on no interface of virtual machine %s; skipping its detach"
 	LogAttributesChangedUpdatingVirtualMachine      = "Attributes have changed, updating Virtual Machine"
 	LogAllVMUpdateOpsCompleteRetrievingLatestInfo   = "All Virtual Machine update operations are completed, performing GET calls to retrieve latest info"
 	LogRetrievedLatestVMInfoMappingToModel          = "Retrieved latest Virtual Machine info, now mapping to model"
