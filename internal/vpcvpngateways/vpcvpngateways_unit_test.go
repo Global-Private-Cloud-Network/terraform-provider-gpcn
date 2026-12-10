@@ -945,7 +945,7 @@ func TestDeleteVpnGatewayResendSendsNothingAfterTheDeadline(t *testing.T) {
 	}
 }
 
-// The API refused the only POST with a 429, and the cancel came during the
+// The API refuses the only POST with a 429, and the cancel comes during the
 // backoff. No gateway can exist, so Create looks for none.
 func TestCreateVpnGatewayCancelledInA429BackoffHasNoRow(t *testing.T) {
 	t.Parallel()

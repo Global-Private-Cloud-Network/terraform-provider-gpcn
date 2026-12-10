@@ -1951,8 +1951,8 @@ func TestVpcVpnConnectionResourceUpdateEndedHolderCarriesNoNote(t *testing.T) {
 	}
 }
 
-// The API refused the PUT with a 429, and the cancel came during the backoff.
-// No PUT was processed, so the update carries no note that it may still apply.
+// The API refuses the PUT with a 429, and the cancel comes during the backoff.
+// The API processes no PUT, so the update carries no note that it may still apply.
 func TestVpcVpnConnectionResourceUpdateCancelledInA429BackoffCarriesNoNote(t *testing.T) {
 	t.Parallel()
 	var puts atomic.Int32

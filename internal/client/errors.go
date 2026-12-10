@@ -26,8 +26,8 @@ var (
 	// backoff ends the same way: the API refused the last send.
 	ErrBusyWaitExhausted = errors.New("the busy wait ran out")
 	// ErrJobReadFailed matches, through errors.Is, every failed request to the
-	// jobs route. A status in that error belongs to the job read, never to the
-	// resource the job works on, so IsNotFound is false for it.
+	// jobs route. A status in that error belongs to the job read, not to the
+	// resource. IsNotFound is therefore false for it.
 	ErrJobReadFailed = errors.New("the job read failed")
 )
 

@@ -5,7 +5,7 @@ BUG FIXES:
 - **Provider**: the error for a rejected API key no longer says that the key may have run out of requests. GPCN™ answers a key over its hourly limit with 429, which the provider retries.
 - **L2 Segment**: a create reads the new segment back by the ID the API gave when it accepted the request, as the virtual machine, GPU and volume creates do.
 - **VPN Connection, VPN Gateway**: cancelling a create or an update while the provider waits out a rate limit (429) no longer looks for a gateway or connection that the API never created, and an update no longer says that the change may still apply. The API processed none of those requests.
-- **Network**: cancelling the destroy of a deprecated `gpcn_network` stops it at once, instead of after the pause between delete attempts.
+- **Network**: cancelling the destroy of a deprecated `gpcn_network` stops it at once, instead of after up to four pauses between delete attempts.
 - **Provider**: a destroy no longer drops a resource from state when the read of its own delete job answers 404. The destroy reports the error and the resource stays in state.
 - **Elastic IP Attachment**: a refresh removes an attachment whose address now serves another machine, and a destroy no longer detaches an address from a machine it has moved to.
 - **Virtual Machine**: an update that gives up `public_ip_id` no longer detaches the address when the machine no longer carries it.

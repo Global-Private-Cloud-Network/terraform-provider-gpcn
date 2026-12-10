@@ -1322,7 +1322,7 @@ func TestResendDeleteSendsNothingAfterTheDeadline(t *testing.T) {
 	assertSentNothingAfterTheDeadline(t, ctx, err, sent)
 }
 
-// The API refused the only POST with a 429, and the cancel came during the
+// The API refuses the only POST with a 429, and the cancel comes during the
 // backoff. No connection can exist, so Create looks for none.
 func TestCreateVpnConnectionCancelledInA429BackoffHasNoRow(t *testing.T) {
 	t.Parallel()

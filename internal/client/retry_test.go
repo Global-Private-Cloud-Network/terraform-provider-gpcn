@@ -297,14 +297,16 @@ func TestDoOnceHonoursRetryAfter(t *testing.T) {
 }
 
 // TestDoWithRetryReturnsTheRateLimitMessageWhenRetriesRunOut proves a key over
-// its request limit ends with the rate limiter's own sentence.
+// its request limit ends with the API's own sentence. The body has the shape the
+// API sends to a key over its hourly limit.
 func TestDoWithRetryReturnsTheRateLimitMessageWhenRetriesRunOut(t *testing.T) {
 	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		attempts.Add(1)
 		w.Header().Set("Retry-After", "1")
 		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte(rateLimitEnvelope(1)))
+		_, _ = w.Write([]byte(`{"success":false,"message":"` + rateLimitMessage + `",` +
+			`"error":{"code":"API Key Rate Limited","statusCode":429}}`))
 	}))
 	t.Cleanup(server.Close)
 
