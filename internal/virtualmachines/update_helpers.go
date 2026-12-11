@@ -193,26 +193,47 @@ func UpdatePublicIPIfChanged(gpcnClient *client.GpcnClient, ctx context.Context,
 	if acquireChanged && state.AllocatePublicIp.ValueBool() && !carriedID.IsNull() &&
 		carriedID.ValueString() != plan.PublicIpId.ValueString() {
 		releasedID := carriedID.ValueString()
-		if err := vpcpublicips.DetachPublicIp(gpcnClient, ctx, vpcID, releasedID); err != nil {
-			return AcquiredAddress{}, publicIpFailure(diags, err)
-		}
-		if err := vpcpublicips.ReleasePublicIp(gpcnClient, ctx, vpcID, releasedID); err != nil {
+		// A detach that fails or times out can leave the address bound. The release
+		// still gives it back, because GPCN releases an attached address.
+		detachErr := vpcpublicips.DetachPublicIp(gpcnClient, ctx, vpcID, releasedID)
+		releaseErr := vpcpublicips.ReleasePublicIp(gpcnClient, ctx, vpcID, releasedID)
+		switch {
+		case detachErr != nil && releaseErr != nil:
+			diags.AddError(
+				ErrSummaryUnableToUpdatePublicIPConfiguration,
+				fmt.Sprintf(ErrDetailPublicIpDetachAndReleaseFailed, releasedID, vmID, detachErr.Error(), releaseErr.Error()),
+			)
+			return AcquiredAddress{}, diags
+		case releaseErr != nil:
 			// The detach already took the address off the interface. No later gate finds
 			// it, so this diagnostic is the last record of it.
 			diags.AddError(
 				ErrSummaryUnableToUpdatePublicIPConfiguration,
-				fmt.Sprintf(ErrDetailPublicIpOrphaned, releasedID, vmID, ErrPhrasePublicIpReleaseFailed, err.Error()),
+				fmt.Sprintf(ErrDetailPublicIpOrphaned, releasedID, vmID, ErrPhrasePublicIpReleaseFailed, releaseErr.Error()),
 			)
 			return AcquiredAddress{}, diags
+		case detachErr != nil:
+			diags.AddWarning(
+				WarnSummaryPublicIpReleasedWithoutDetach,
+				fmt.Sprintf(WarnDetailPublicIpReleasedWithoutDetach, releasedID, vmID, detachErr.Error()),
+			)
 		}
 	}
+	// The detach frees the address on any interface of the machine. A held address that
+	// moved to another machine outside Terraform is no longer this machine's to detach.
 	if heldChanged && !state.PublicIpId.IsNull() {
 		heldID := state.PublicIpId.ValueString()
-		if err := vpcpublicips.DetachPublicIp(gpcnClient, ctx, vpcID, heldID); err != nil {
-			return AcquiredAddress{}, publicIpFailure(diags, err)
-		}
-		if carriedID.ValueString() == heldID {
-			carriedID = types.StringNull()
+		if slices.ContainsFunc(networkInterfaces, func(inter networks.ReadVirtualMachineNetworkDataResponseTF) bool {
+			return inter.PublicIPID.ValueString() == heldID
+		}) {
+			if err := vpcpublicips.DetachPublicIp(gpcnClient, ctx, vpcID, heldID); err != nil {
+				return AcquiredAddress{}, publicIpFailure(diags, err)
+			}
+			if carriedID.ValueString() == heldID {
+				carriedID = types.StringNull()
+			}
+		} else {
+			tflog.Info(ctx, fmt.Sprintf(LogHeldPublicIpNotCarriedSkippingDetach, heldID, vmID))
 		}
 	}
 
@@ -332,8 +353,7 @@ func UnwindAcquiredAddress(gpcnClient *client.GpcnClient, ctx context.Context, v
 	return diags
 }
 
-// publicIpFailure frames every refusal of an address verb under one summary. Each one
-// leaves the machine's address exactly as the last successful verb left it.
+// publicIpFailure frames every refusal of an address verb under one summary.
 func publicIpFailure(diags diag.Diagnostics, err error) diag.Diagnostics {
 	diags.AddError(
 		ErrSummaryUnableToUpdatePublicIPConfiguration,

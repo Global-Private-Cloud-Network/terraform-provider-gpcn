@@ -36,3 +36,11 @@ const (
 	WarnDetailPublicIpFailed         = "Public IP %s is in the failed state: %s. Release the address and acquire another."
 	WarnDetailPublicIpFailedNoReason = "Public IP %s is in the failed state. Release the address and acquire another."
 )
+
+// Warning strings for a destroy that finds the address off the recorded
+// machine. Nothing of the attachment is left to detach.
+const (
+	WarnSummaryPublicIpNotDetached    = "Public IP not detached"
+	WarnDetailPublicIpServesNoMachine = "Public IP %s serves no virtual machine now, so the provider removed the attachment from state without detaching it."
+	WarnDetailPublicIpMoved           = "Public IP %s now serves virtual machine %s instead of %s, so the provider removed the attachment from state without detaching it."
+)

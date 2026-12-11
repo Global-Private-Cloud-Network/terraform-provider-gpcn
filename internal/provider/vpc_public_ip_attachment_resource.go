@@ -39,7 +39,7 @@ func (r *vpcPublicIpAttachmentResource) Metadata(_ context.Context, req resource
 // Schema defines the schema for the resource.
 func (r *vpcPublicIpAttachmentResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Binds an elastic IP address acquired with gpcn_vpc_public_ip to one VPC network interface. Destroying the attachment detaches the address and leaves it held by the VPC, so the address itself survives. GPCN™ allows one elastic address per machine. Requires the API-key permissions vpc:read and vpc-public-ip:update.",
+		Description: "Binds an elastic IP address acquired with gpcn_vpc_public_ip to one VPC network interface. Destroying the attachment detaches the address and leaves it held by the VPC, so the address itself survives. When the address has moved to another machine outside Terraform, a refresh removes the attachment from state and nothing is detached. GPCN™ allows one elastic address per machine. Requires the API-key permissions vpc:read and vpc-public-ip:update.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description: "Unique identifier for the attachment (equal to public_ip_id, because an address carries at most one attachment)",
@@ -178,6 +178,15 @@ func (r *vpcPublicIpAttachmentResource) Read(ctx context.Context, req resource.R
 		return
 	}
 
+	// An address moved outside Terraform belongs to another machine now, as a
+	// moved volume does. A null recorded machine comes from a failed read-back.
+	liveMachineID := *publicIp.VirtualMachineId
+	if !state.VirtualMachineID.IsNull() && state.VirtualMachineID.ValueString() != liveMachineID {
+		tflog.Info(ctx, fmt.Sprintf(vpcpublicips.LogAttachmentMovedRemovingFromState, publicIpID, liveMachineID, state.VirtualMachineID.ValueString()))
+		resp.State.RemoveResource(ctx)
+		return
+	}
+
 	state = vpcpublicips.MapPublicIpResponseToAttachmentModel(publicIp, state)
 
 	diags = resp.State.Set(ctx, state)
@@ -193,7 +202,8 @@ func (r *vpcPublicIpAttachmentResource) Update(_ context.Context, _ resource.Upd
 	// All attributes require replacement; Update is never called.
 }
 
-// Delete detaches the address, which leaves it held by its VPC.
+// Delete detaches the address, which leaves it held by its VPC. It detaches
+// only an address that still serves the recorded machine.
 func (r *vpcPublicIpAttachmentResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	ctx = client.WithCorrelationID(ctx)
 	tflog.Info(ctx, vpcpublicips.LogStartingDeleteGPCNPublicIpAttachment)
@@ -207,6 +217,34 @@ func (r *vpcPublicIpAttachmentResource) Delete(ctx context.Context, req resource
 
 	vpcID := state.VpcID.ValueString()
 	publicIpID := state.PublicIpID.ValueString()
+	publicIp, err := vpcpublicips.GetPublicIp(r.client, ctx, vpcID, publicIpID)
+	if err != nil {
+		if client.IsNotFound(err) {
+			tflog.Info(ctx, vpcpublicips.LogAttachmentNotFoundRemovingFromState)
+			return
+		}
+		resp.Diagnostics.AddError(
+			vpcpublicips.ErrSummaryUnableToGetPublicIp,
+			fmt.Sprintf(vpcpublicips.ErrDetailUnableToGetPublicIpWithID, publicIpID, vpcID)+": "+err.Error(),
+		)
+		return
+	}
+	if publicIp.VirtualMachineId == nil {
+		resp.Diagnostics.AddWarning(
+			vpcpublicips.WarnSummaryPublicIpNotDetached,
+			fmt.Sprintf(vpcpublicips.WarnDetailPublicIpServesNoMachine, publicIpID),
+		)
+		return
+	}
+	liveMachineID := *publicIp.VirtualMachineId
+	if !state.VirtualMachineID.IsNull() && state.VirtualMachineID.ValueString() != liveMachineID {
+		resp.Diagnostics.AddWarning(
+			vpcpublicips.WarnSummaryPublicIpNotDetached,
+			fmt.Sprintf(vpcpublicips.WarnDetailPublicIpMoved, publicIpID, liveMachineID, state.VirtualMachineID.ValueString()),
+		)
+		return
+	}
+
 	if err := vpcpublicips.DetachPublicIp(r.client, ctx, vpcID, publicIpID); err != nil {
 		resp.Diagnostics.AddError(
 			vpcpublicips.ErrSummaryUnableToDetachPublicIp,

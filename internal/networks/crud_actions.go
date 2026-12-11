@@ -252,7 +252,11 @@ func DeleteNetwork(gpcnClient *client.GpcnClient, ctx context.Context, networkId
 	for errorCount := 1; errorCount <= DELETE_NETWORK_RETRY_COUNT; errorCount++ {
 		// Wait before retry (skip on first attempt)
 		if errorCount > 1 {
-			time.Sleep(time.Second * 5)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(5 * time.Second):
+			}
 		}
 
 		response, err := gpcnClient.DoWithRetry(request)

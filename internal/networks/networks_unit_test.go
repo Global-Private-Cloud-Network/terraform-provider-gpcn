@@ -2,8 +2,10 @@ package networks
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -692,5 +694,62 @@ func TestAddL2SegmentInterfaceSendsSegmentIdMockHTTP(t *testing.T) {
 	}
 	if capturedBody["l2SegmentId"] != segmentID {
 		t.Errorf("Expected l2SegmentId '%s', got %v", segmentID, capturedBody["l2SegmentId"])
+	}
+}
+
+// A cancel during the pause between delete attempts ends the destroy at once.
+// No second DELETE goes out.
+func TestDeleteNetworkStopsWhenCancelledBetweenAttempts(t *testing.T) {
+	t.Parallel()
+	const networkID = "network-cancel"
+
+	var deletes atomic.Int32
+	answered := make(chan struct{}, 1)
+	_, gpcnClient := testutil.SetupMockServerWithRealTransport(testutil.MockServerConfig{
+		T: t,
+		Handler: func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == BASE_URL_V1+networkID+"/virtual-machines":
+				testutil.WriteJSONResponse(w, map[string]any{"success": true, "message": "", "data": []any{}})
+			case r.Method == http.MethodDelete && r.URL.Path == BASE_URL_V1+networkID:
+				deletes.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"success":false,"message":"Internal server error"}`))
+				select {
+				case answered <- struct{}{}:
+				default:
+				}
+			default:
+				testutil.LogUnexpectedRequest(t, w, r)
+			}
+		},
+	})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var cancelledAt atomic.Int64
+	go func() {
+		<-answered
+		time.AfterFunc(100*time.Millisecond, func() {
+			cancelledAt.Store(time.Now().UnixNano())
+			cancel()
+		})
+	}()
+
+	err := DeleteNetwork(gpcnClient, ctx, networkID)
+	returnedAt := time.Now()
+
+	if cancelledAt.Load() == 0 {
+		t.Fatalf("DeleteNetwork returned before the cancel: %v", err)
+	}
+	if waited := returnedAt.Sub(time.Unix(0, cancelledAt.Load())); waited >= time.Second {
+		t.Errorf("DeleteNetwork returned %s after the cancel, want under 1s", waited)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want it to match context.Canceled", err)
+	}
+	if got := deletes.Load(); got != 1 {
+		t.Errorf("DELETEs = %d, want 1", got)
 	}
 }

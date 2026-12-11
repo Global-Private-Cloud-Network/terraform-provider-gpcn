@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 
 	"terraform-provider-gpcn/internal/client"
@@ -523,5 +524,68 @@ func TestCreateL2SegmentReturnsIDWhenReadBackFails(t *testing.T) {
 	}
 	if id != unitTestSegmentID {
 		t.Errorf("id = %q, want %q from the completed job", id, unitTestSegmentID)
+	}
+}
+
+// createL2SegmentReadPaths runs a create whose 202 carries acceptedID and whose
+// completed job names jobID. It returns the ID the create gives back and the
+// paths it read the segment from.
+func createL2SegmentReadPaths(t *testing.T, acceptedID, jobID string) (string, []string) {
+	t.Helper()
+
+	var readPaths []string
+	_, gpcnClient := testutil.SetupMockServerWithGpcnClient(testutil.MockServerConfig{
+		T: t,
+		Handler: func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == BASE_URL_V1:
+				if acceptedID == "" {
+					testutil.HandleCreateJobResponse(w, "job-create")
+					return
+				}
+				testutil.HandleCreateJobResponseWithResource(w, "job-create", map[string]any{"id": acceptedID})
+			case r.Method == http.MethodPost && r.URL.Path == client.JOBS_BASE_URL_V1:
+				testutil.HandleJobResponse(w, "job-create", jobID, true)
+			case r.Method == http.MethodGet:
+				readPaths = append(readPaths, r.URL.Path)
+				testutil.WriteJSONResponse(w, unitTestResponse())
+			default:
+				t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			}
+		},
+	})
+
+	_, id, err := CreateL2Segment(gpcnClient, context.Background(), ResourceModel{
+		Name:         types.StringValue("segment-a"),
+		DatacenterId: types.StringValue(unitTestDatacenterID),
+		Description:  types.StringValue(""),
+	})
+	if err != nil {
+		t.Fatalf("CreateL2Segment failed: %v", err)
+	}
+	return id, readPaths
+}
+
+func TestCreateL2SegmentPrefersTheAcceptedID(t *testing.T) {
+	t.Parallel()
+
+	id, readPaths := createL2SegmentReadPaths(t, unitTestSegmentID, "segment-from-job")
+	if id != unitTestSegmentID {
+		t.Errorf("id = %q, want %q from the 202", id, unitTestSegmentID)
+	}
+	if want := []string{BASE_URL_V1 + unitTestSegmentID}; !slices.Equal(readPaths, want) {
+		t.Errorf("reads = %v, want %v", readPaths, want)
+	}
+}
+
+func TestCreateL2SegmentReadsBackByTheJobIDWhenTheAcceptedAnswerNamesNone(t *testing.T) {
+	t.Parallel()
+
+	id, readPaths := createL2SegmentReadPaths(t, "", unitTestSegmentID)
+	if id != unitTestSegmentID {
+		t.Errorf("id = %q, want %q from the completed job", id, unitTestSegmentID)
+	}
+	if want := []string{BASE_URL_V1 + unitTestSegmentID}; !slices.Equal(readPaths, want) {
+		t.Errorf("reads = %v, want %v", readPaths, want)
 	}
 }
