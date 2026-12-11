@@ -1,5 +1,9 @@
 ## 1.9.1 (Unreleased)
 
+SECURITY:
+
+- Built with Go 1.26.12 and `golang.org/x/net` v0.64.0, which fix GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in `net/http`, `mime/multipart` and `golang.org/x/net`.
+
 BUG FIXES:
 
 - **Provider**: the error for a rejected API key no longer says that the key may have run out of requests. GPCN™ answers a key over its hourly limit with 429, which the provider retries.
