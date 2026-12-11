@@ -1,4 +1,4 @@
-## 1.9.1 (Unreleased)
+## 1.9.1 (December 11, 2026)
 
 SECURITY:
 
