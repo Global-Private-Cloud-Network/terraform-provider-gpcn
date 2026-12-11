@@ -7,7 +7,7 @@ BUG FIXES:
 - **VPN Connection, VPN Gateway**: cancelling a create or an update while the provider waits out a rate limit (429) no longer looks for a gateway or connection that the API never created, and an update no longer says that the change may still apply. The API processed none of those requests.
 - **Network**: cancelling the destroy of a deprecated `gpcn_network` stops it at once, instead of after up to four pauses between delete attempts.
 - **Provider**: a destroy no longer drops a resource from state when the read of its own delete job answers 404. The destroy reports the error and the resource stays in state.
-- **Elastic IP Attachment**: a refresh removes an attachment whose address now serves another machine, and a destroy no longer detaches an address from a machine it has moved to.
+- **Elastic IP Attachment**: a refresh removes an attachment whose address now serves another machine, and a destroy no longer detaches an address from a machine it has moved to. State that 1.9.0 or an earlier version refreshed after the move already names the new machine, so this does not cover it; check such an attachment before you destroy it.
 - **Virtual Machine**: an update that gives up `public_ip_id` no longer detaches the address when the machine no longer carries it.
 - **Virtual Machine**: turning off `allocate_public_ip` releases the address even when its detach fails or times out. When the release fails too, the error names the address.
 

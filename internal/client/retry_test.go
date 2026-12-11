@@ -297,8 +297,8 @@ func TestDoOnceHonoursRetryAfter(t *testing.T) {
 }
 
 // TestDoWithRetryReturnsTheRateLimitMessageWhenRetriesRunOut proves a key over
-// its request limit ends with the API's own sentence. The body has the shape the
-// API sends to a key over its hourly limit.
+// its request limit ends with the message in the API's 429 body. The body has the
+// envelope shape the API sends to a key over its hourly limit.
 func TestDoWithRetryReturnsTheRateLimitMessageWhenRetriesRunOut(t *testing.T) {
 	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
